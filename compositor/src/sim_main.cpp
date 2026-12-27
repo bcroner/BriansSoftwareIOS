@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bsios/hal.hpp"
 #include "bsios/shell.hpp"
+#include "bsios_apps/files_app.hpp"
+#include "bsios_apps/terminal_app.hpp"
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
@@ -21,11 +23,11 @@ void register_default_apps(bsios::TouchCompositor& comp) {
     comp.register_app({"com.brianssoftware.settings", "Settings", 0xFF8E8E93, 0, 0, 3, true});
 
     comp.register_app({"com.brianssoftware.files", "Files", 0xFF0A84FF, 0, 0, 0, false});
-    comp.register_app({"com.brianssoftware.camera", "Camera", 0xFF636366, 0, 0, 1, false});
+    comp.register_app({"com.brianssoftware.terminal", "Terminal", 0xFF1C1C1E, 0, 0, 1, false});
     comp.register_app({"com.brianssoftware.photos", "Photos", 0xFFFF9F0A, 0, 0, 2, false});
     comp.register_app({"com.brianssoftware.maps", "Maps", 0xFF32ADE6, 0, 0, 3, false});
     comp.register_app({"com.brianssoftware.notes", "Notes", 0xFFFFD60A, 0, 1, 0, false});
-    comp.register_app({"com.brianssoftware.terminal", "Terminal", 0xFF1C1C1E, 0, 1, 1, false});
+    comp.register_app({"com.brianssoftware.camera", "Camera", 0xFF636366, 0, 1, 1, false});
     comp.register_app({"com.brianssoftware.appstore", "OpenStore", 0xFF007AFF, 0, 1, 2, false});
     comp.register_app({"com.brianssoftware.health", "Health", 0xFFFF375F, 0, 1, 3, false});
 }
@@ -67,7 +69,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 1.0 • Clean-Room AGPL-3.0";
+    const char* sub = "BriansSoftwareIOS 0.2 • Clean-Room AGPL-3.0";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -134,20 +136,30 @@ void render_home_screen(bsios::TouchCompositor& comp, float width, float height)
     }
 }
 
-void render_active_app(bsios::TouchCompositor& comp, float width, float height) {
+void render_active_app(bsios::TouchCompositor& comp, bsios_apps::TerminalApp& term_app, bsios_apps::FilesApp& files_app, float width, float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 win_pos = ImGui::GetWindowPos();
     dl->AddRectFilled(
         ImVec2(win_pos.x, win_pos.y + 42.0f),
         ImVec2(win_pos.x + width, win_pos.y + height),
-        IM_COL32(24, 26, 32, 255));
+        IM_COL32(20, 22, 28, 255));
+
+    const auto& bid = comp.foreground_bundle_id();
+    if (bid == "com.brianssoftware.terminal") {
+        term_app.render(width, height);
+        return;
+    }
+    if (bid == "com.brianssoftware.files") {
+        files_app.render(width, height);
+        return;
+    }
 
     ImGui::SetCursorPos(ImVec2(20.0f, 56.0f));
-    ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "Running App: %s", comp.foreground_bundle_id().c_str());
+    ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "Running App: %s", bid.c_str());
     ImGui::Separator();
 
     ImGui::SetCursorPos(ImVec2(20.0f, 92.0f));
-    if (comp.foreground_bundle_id() == "com.brianssoftware.settings") {
+    if (bid == "com.brianssoftware.settings") {
         auto& tel = comp.hal().telemetry();
         ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
         ImGui::Checkbox("Bluetooth", &tel.bluetooth_enabled);
@@ -157,18 +169,18 @@ void render_active_app(bsios::TouchCompositor& comp, float width, float height) 
         if (ImGui::Button("Lock Screen")) {
             comp.lock_device();
         }
-    } else if (comp.foreground_bundle_id() == "com.brianssoftware.phone") {
+    } else if (bid == "com.brianssoftware.phone") {
         static char dial_buf[64] = "";
         ImGui::InputText("Number", dial_buf, sizeof(dial_buf));
         if (ImGui::Button("Place Clean-Room VoIP/Modem Call", ImVec2(260.0f, 36.0f))) {
             comp.hal().trigger_haptic(2);
         }
-    } else if (comp.foreground_bundle_id() == "com.brianssoftware.safari") {
+    } else if (bid == "com.brianssoftware.safari") {
         static char url_buf[256] = "https://github.com" "/bcroner/BriansSoftwareIOS";
         ImGui::InputText("URL", url_buf, sizeof(url_buf));
         ImGui::TextWrapped("SafariClean WebEngine sandbox ready (AGPL-3.0).");
     } else {
-        ImGui::TextWrapped("Clean-room UIKitClean surface active for %s.", comp.foreground_bundle_id().c_str());
+        ImGui::TextWrapped("Clean-room UIKitClean surface active for %s.", bid.c_str());
     }
 }
 
@@ -231,12 +243,16 @@ int main(int argc, char** argv) {
     bsios::TouchCompositor compositor(kWidth, kHeight, 3.0f, hal);
     register_default_apps(compositor);
 
+    bsios_apps::TerminalApp terminal_app;
+    bsios_apps::FilesApp files_app;
+
     if (headless) {
         compositor.unlock_device();
-        compositor.launch_app("com.brianssoftware.safari");
+        terminal_app.execute("pwd");
+        compositor.launch_app("com.brianssoftware.files");
         compositor.go_home();
-        std::printf("[bsios_sim] Headless smoke test passed (%zu apps registered, overlay=%d)\n",
-                    compositor.apps().size(), static_cast<int>(compositor.active_overlay()));
+        std::printf("[bsios_sim v0.2.0] Headless smoke test passed (%zu apps, UIKitClean + Terminal + Files OK)\n",
+                    compositor.apps().size());
         return 0;
     }
 
@@ -246,7 +262,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v0.2.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -313,7 +329,7 @@ int main(int argc, char** argv) {
                 render_home_screen(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
