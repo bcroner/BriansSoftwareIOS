@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bsios/shell.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace bsios {
 
@@ -9,6 +10,35 @@ TouchCompositor::TouchCompositor(uint32_t width, uint32_t height, float scale_fa
 
 void TouchCompositor::register_app(const AppIcon& app) {
     installed_apps_.push_back(app);
+}
+
+uint32_t TouchCompositor::total_pages() const noexcept {
+    uint32_t max_page = 0;
+    for (const auto& app : installed_apps_) {
+        if (!app.in_dock && app.grid_page > max_page) {
+            max_page = app.grid_page;
+        }
+    }
+    return max_page + 1;
+}
+
+void TouchCompositor::set_page(uint32_t page) {
+    uint32_t max_p = total_pages() - 1;
+    current_page_ = std::min(page, max_p);
+}
+
+void TouchCompositor::next_page() {
+    if (current_page_ + 1 < total_pages()) {
+        ++current_page_;
+        hal_.trigger_haptic(1);
+    }
+}
+
+void TouchCompositor::prev_page() {
+    if (current_page_ > 0) {
+        --current_page_;
+        hal_.trigger_haptic(1);
+    }
 }
 
 void TouchCompositor::unlock_device() {
@@ -125,6 +155,7 @@ void TouchCompositor::dispatch_touch(const TouchPoint& point) {
         }
     } else if (point.phase == TouchPoint::Phase::Ended || point.phase == TouchPoint::Phase::Cancelled) {
         if (tracking_touch_) {
+            float dx = point.x - gesture_start_x_;
             float dy = point.y - gesture_start_y_;
             double hold_duration = elapsed_sec_ - touch_began_sec_;
             if (overlay_ == SystemOverlay::LockScreen && dy < -110.0f) {
@@ -134,6 +165,12 @@ void TouchCompositor::dispatch_touch(const TouchPoint& point) {
                     open_app_switcher();
                 } else {
                     go_home();
+                }
+            } else if (overlay_ == SystemOverlay::HomeScreen && std::abs(dx) > 70.0f && std::abs(dx) > std::abs(dy)) {
+                if (dx < 0.0f) {
+                    next_page();
+                } else {
+                    prev_page();
                 }
             }
         }

@@ -63,6 +63,12 @@ public:
     void dismiss_notification(uint64_t id);
     void clear_all_notifications();
 
+    void set_page(uint32_t page);
+    void next_page();
+    void prev_page();
+    uint32_t current_page() const noexcept { return current_page_; }
+    uint32_t total_pages() const noexcept;
+
     SystemOverlay active_overlay() const noexcept { return overlay_; }
     const std::string& foreground_bundle_id() const noexcept { return active_bundle_id_; }
     const std::vector<AppIcon>& apps() const noexcept { return installed_apps_; }
@@ -81,6 +87,7 @@ private:
     HardwareHAL& hal_;
 
     SystemOverlay overlay_ = SystemOverlay::LockScreen;
+    uint32_t current_page_ = 0;
     std::string active_bundle_id_;
     std::vector<AppIcon> installed_apps_;
     std::vector<std::string> recent_bundles_;
