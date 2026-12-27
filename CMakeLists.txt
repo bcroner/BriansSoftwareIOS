@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
-project(BriansSoftwareIOS VERSION 0.4.0 LANGUAGES C CXX)
+project(BriansSoftwareIOS VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,9 +9,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(BSIOS_BUILD_SIMULATOR "Build desktop touch simulator" ON)
 option(BSIOS_TARGET_ARM64 "Cross-compile for ARM64 mobile hardware" OFF)
 
-add_library(bsios_hal STATIC
-    kernel/src/hal_sim.cpp
-)
+if(BSIOS_TARGET_ARM64)
+    add_library(bsios_hal STATIC
+        kernel/src/hal_arm64.cpp
+    )
+else()
+    add_library(bsios_hal STATIC
+        kernel/src/hal_sim.cpp
+    )
+endif()
 target_include_directories(bsios_hal PUBLIC kernel/include)
 
 add_library(bsios_foundation STATIC
@@ -24,6 +30,9 @@ add_library(bsios_compositor STATIC
 )
 target_include_directories(bsios_compositor PUBLIC compositor/include)
 target_link_libraries(bsios_compositor PUBLIC bsios_hal bsios_foundation)
+
+add_executable(bsios_init kernel/src/arm64_init.cpp)
+target_link_libraries(bsios_init PRIVATE bsios_compositor bsios_hal bsios_foundation)
 
 if(BSIOS_BUILD_SIMULATOR)
     find_package(SDL2 REQUIRED)
