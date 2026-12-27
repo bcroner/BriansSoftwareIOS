@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
-project(BriansSoftwareIOS VERSION 0.6.0 LANGUAGES C CXX)
+project(BriansSoftwareIOS VERSION 0.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,8 +22,12 @@ target_include_directories(bsios_hal PUBLIC kernel/include)
 
 add_library(bsios_foundation STATIC
     frameworks/FoundationClean/src/foundationclean.cpp
+    frameworks/FoundationClean/src/plugin_loader.cpp
 )
 target_include_directories(bsios_foundation PUBLIC frameworks/FoundationClean/include)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(bsios_foundation PUBLIC dl)
+endif()
 
 add_library(bsios_compositor STATIC
     compositor/src/shell.cpp
@@ -38,7 +42,7 @@ if(BSIOS_BUILD_SIMULATOR)
     find_package(SDL2 REQUIRED)
 
     set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/imgui")
-    add_library(imgui STATIC
+    add_library(imgui SHARED
         ${IMGUI_DIR}/imgui.cpp
         ${IMGUI_DIR}/imgui_draw.cpp
         ${IMGUI_DIR}/imgui_tables.cpp
@@ -75,6 +79,19 @@ if(BSIOS_BUILD_SIMULATOR)
     )
     target_link_libraries(bsios_apps PUBLIC bsios_uikitclean bsios_foundation imgui)
 
+    add_library(calculator_plugin MODULE
+        Applications/Calculator.bsapp/src/calculator_plugin.cpp
+    )
+    target_include_directories(calculator_plugin PRIVATE
+        frameworks/FoundationClean/include
+        ${IMGUI_DIR}
+    )
+    target_link_libraries(calculator_plugin PRIVATE imgui)
+    set_target_properties(calculator_plugin PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Calculator.bsapp"
+    )
+
     add_executable(bsios_sim compositor/src/sim_main.cpp)
     target_link_libraries(bsios_sim PRIVATE bsios_compositor bsios_hal bsios_apps bsios_uikitclean bsios_foundation imgui)
+    add_dependencies(bsios_sim calculator_plugin)
 endif()

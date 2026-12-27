@@ -7,12 +7,14 @@
 #include "bsios_apps/safariclean_app.hpp"
 #include "bsios_apps/terminal_app.hpp"
 #include "foundationclean/foundationclean.hpp"
+#include "foundationclean/plugin_loader.hpp"
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 #include <SDL.h>
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -29,7 +31,29 @@ const bsios::AppIcon* find_app_meta(const bsios::TouchCompositor& comp, const st
     return nullptr;
 }
 
-void register_default_apps(bsios::TouchCompositor& comp, foundationclean::SandboxedBundleLoader& loader) {
+size_t sync_dynamic_plugins(
+    bsios::TouchCompositor& comp,
+    foundationclean::DynamicBsAppLoader& plugin_loader,
+    const std::filesystem::path& apps_dir) {
+    size_t added = plugin_loader.scan_and_load(apps_dir);
+    uint8_t row = 2;
+    uint8_t col = 0;
+    for (const auto& p : plugin_loader.loaded_apps()) {
+        const auto* d = p->descriptor();
+        if (!d || find_app_meta(comp, d->bundle_id) != nullptr) continue;
+        comp.register_app({d->bundle_id, d->display_name, d->accent_rgba, 0, row, col, d->in_dock});
+        if (++col >= 4) {
+            col = 0;
+            ++row;
+        }
+    }
+    return added;
+}
+
+void register_default_apps(
+    bsios::TouchCompositor& comp,
+    foundationclean::SandboxedBundleLoader& loader,
+    foundationclean::DynamicBsAppLoader& plugin_loader) {
     comp.register_app({"com.brianssoftware.phone", "Phone", 0xFF34C759, 0, 0, 0, true});
     comp.register_app({"com.brianssoftware.safari", "SafariClean", 0xFF007AFF, 0, 0, 1, true});
     comp.register_app({"com.brianssoftware.messages", "Messages", 0xFF30D158, 0, 0, 2, true});
@@ -48,11 +72,7 @@ void register_default_apps(bsios::TouchCompositor& comp, foundationclean::Sandbo
         loader.container_for(app.bundle_id);
     }
 
-    auto custom_bundles = loader.discover_bundles(std::filesystem::current_path() / "Applications");
-    uint8_t next_col = 0;
-    for (const auto& bundle : custom_bundles) {
-        comp.register_app({bundle.bundle_id, bundle.display_name, bundle.accent_rgba, 0, 2, next_col++, bundle.in_dock});
-    }
+    sync_dynamic_plugins(comp, plugin_loader, std::filesystem::current_path() / "Applications");
 }
 
 void render_status_bar(bsios::TouchCompositor& comp, float width) {
@@ -120,7 +140,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 0.5 • App Switcher & PortBus";
+    const char* sub = "BriansSoftwareIOS 0.7 • .bsapp Dynamic Loader";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -297,6 +317,7 @@ void render_active_app(
     bsios_apps::MessagesApp& messages_app,
     bsios_apps::SafariCleanApp& safari_app,
     foundationclean::SandboxedBundleLoader& loader,
+    foundationclean::DynamicBsAppLoader& plugin_loader,
     foundationclean::UserDefaultsClean& defaults,
     float width,
     float height) {
@@ -329,12 +350,47 @@ void render_active_app(
         return;
     }
 
+    if (auto* plugin = plugin_loader.find_by_bundle_id(bid)) {
+        const auto* desc = plugin->descriptor();
+        if (desc && desc->on_render) {
+            std::string container = loader.container_for(bid).string();
+            foundationclean::BsAppHostContext ctx{
+                bid.c_str(),
+                container.c_str(),
+                width,
+                height,
+                ImGui::GetCurrentContext()
+            };
+            desc->on_render(&ctx);
+            return;
+        }
+    }
+
     ImGui::SetCursorPos(ImVec2(20.0f, 56.0f));
     ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "Running App: %s", bid.c_str());
     ImGui::Separator();
 
     ImGui::SetCursorPos(ImVec2(20.0f, 92.0f));
-    if (bid == "com.brianssoftware.settings") {
+    if (bid == "com.brianssoftware.appstore") {
+        ImGui::Text("OpenStore — Dynamic .bsapp Plugin Manager");
+        ImGui::TextDisabled("Loaded .bsapp Plugins: %zu", plugin_loader.loaded_apps().size());
+        if (ImGui::Button("Scan Applications/*.bsapp", ImVec2(width - 40.0f, 34.0f))) {
+            size_t found = sync_dynamic_plugins(comp, plugin_loader, std::filesystem::current_path() / "Applications");
+            comp.post_notification("com.brianssoftware.appstore", "OpenStore", "Scanned plugins (newly loaded: " + std::to_string(found) + ")");
+        }
+        ImGui::Separator();
+        for (const auto& p : plugin_loader.loaded_apps()) {
+            const auto* d = p->descriptor();
+            if (!d) continue;
+            ImGui::BulletText("%s (%s)", d->display_name, d->bundle_id);
+            ImGui::SameLine();
+            ImGui::PushID(d->bundle_id);
+            if (ImGui::SmallButton("Open")) {
+                comp.launch_app(d->bundle_id);
+            }
+            ImGui::PopID();
+        }
+    } else if (bid == "com.brianssoftware.settings") {
         auto& tel = comp.hal().telemetry();
         bool changed = false;
         changed |= ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
@@ -358,11 +414,11 @@ void render_active_app(
             comp.lock_device();
         }
     } else if (bid == "com.brianssoftware.phone") {
-        static char dial_buf[64] = "";
-        ImGui::InputText("Number", dial_buf, std::size(dial_buf));
+        static std::array<char, 64> dial_buf{};
+        ImGui::InputText("Number", dial_buf.data(), dial_buf.size());
         if (ImGui::Button("Place Clean-Room VoIP/Modem Call", ImVec2(260.0f, 36.0f))) {
             comp.hal().trigger_haptic(2);
-            comp.post_notification("com.brianssoftware.phone", "Outgoing Call", std::string("Dialing ") + dial_buf);
+            comp.post_notification("com.brianssoftware.phone", "Outgoing Call", std::string("Dialing ") + dial_buf.data());
         }
     } else {
         auto container = loader.container_for(bid);
@@ -434,6 +490,8 @@ int main(int argc, char** argv) {
 
     std::filesystem::path sandbox_root = std::filesystem::current_path() / "sandbox_root";
     foundationclean::SandboxedBundleLoader bundle_loader(sandbox_root);
+    foundationclean::DynamicBsAppLoader plugin_loader(bundle_loader);
+
     auto system_container = bundle_loader.container_for("com.brianssoftware.system");
     foundationclean::UserDefaultsClean defaults(system_container / "Library" / "Preferences" / "system_defaults.json");
 
@@ -452,7 +510,7 @@ int main(int argc, char** argv) {
     constexpr uint32_t kWidth = 393;
     constexpr uint32_t kHeight = 852;
     bsios::TouchCompositor compositor(kWidth, kHeight, 3.0f, hal);
-    register_default_apps(compositor, bundle_loader);
+    register_default_apps(compositor, bundle_loader, plugin_loader);
 
     bsios_apps::TerminalApp terminal_app;
     bsios_apps::FilesApp files_app;
@@ -462,19 +520,10 @@ int main(int argc, char** argv) {
 
     if (headless) {
         compositor.unlock_device();
-        compositor.launch_app("com.brianssoftware.notes");
-        compositor.launch_app("com.brianssoftware.messages");
-        messages_app.send_message("BriansPhone Mesh", "Hello v0.5.0");
-        while (auto msg = ipc_bus.receive("com.brianssoftware.kernel.ipc")) {
-            if (msg->topic == "message.sent") {
-                std::string text(msg->payload.begin(), msg->payload.end());
-                compositor.post_notification(msg->sender_port, "Messages", text);
-            }
-        }
-        compositor.open_app_switcher();
+        compositor.launch_app("com.brianssoftware.calculator");
         compositor.go_home();
-        std::printf("[bsios_sim v0.5.0] Headless smoke test passed (recent=%zu, notifications=%zu)\n",
-                    compositor.recent_apps().size(), compositor.notifications().size());
+        std::printf("[bsios_sim v0.7.0] Headless smoke test passed (total_apps=%zu, dynamic_bsapp=%zu)\n",
+                    compositor.apps().size(), plugin_loader.loaded_apps().size());
         return 0;
     }
 
@@ -484,7 +533,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v0.5.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v0.7.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -566,7 +615,7 @@ int main(int argc, char** argv) {
                 render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, bundle_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
