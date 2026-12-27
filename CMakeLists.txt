@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
-project(BriansSoftwareIOS VERSION 0.2.0 LANGUAGES C CXX)
+project(BriansSoftwareIOS VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,11 +14,16 @@ add_library(bsios_hal STATIC
 )
 target_include_directories(bsios_hal PUBLIC kernel/include)
 
+add_library(bsios_foundation STATIC
+    frameworks/FoundationClean/src/foundationclean.cpp
+)
+target_include_directories(bsios_foundation PUBLIC frameworks/FoundationClean/include)
+
 add_library(bsios_compositor STATIC
     compositor/src/shell.cpp
 )
 target_include_directories(bsios_compositor PUBLIC compositor/include)
-target_link_libraries(bsios_compositor PUBLIC bsios_hal)
+target_link_libraries(bsios_compositor PUBLIC bsios_hal bsios_foundation)
 
 if(BSIOS_BUILD_SIMULATOR)
     find_package(SDL2 REQUIRED)
@@ -43,7 +48,7 @@ if(BSIOS_BUILD_SIMULATOR)
         frameworks/UIKitClean/src/uikitclean.cpp
     )
     target_include_directories(bsios_uikitclean PUBLIC frameworks/UIKitClean/include)
-    target_link_libraries(bsios_uikitclean PUBLIC imgui)
+    target_link_libraries(bsios_uikitclean PUBLIC imgui bsios_foundation)
 
     add_library(bsios_apps STATIC
         apps/Terminal/src/terminal_app.cpp
@@ -53,8 +58,8 @@ if(BSIOS_BUILD_SIMULATOR)
         apps/Terminal/include
         apps/Files/include
     )
-    target_link_libraries(bsios_apps PUBLIC bsios_uikitclean imgui)
+    target_link_libraries(bsios_apps PUBLIC bsios_uikitclean bsios_foundation imgui)
 
     add_executable(bsios_sim compositor/src/sim_main.cpp)
-    target_link_libraries(bsios_sim PRIVATE bsios_compositor bsios_hal bsios_apps bsios_uikitclean imgui)
+    target_link_libraries(bsios_sim PRIVATE bsios_compositor bsios_hal bsios_apps bsios_uikitclean bsios_foundation imgui)
 endif()

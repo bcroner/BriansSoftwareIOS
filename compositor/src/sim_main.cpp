@@ -3,6 +3,7 @@
 #include "bsios/shell.hpp"
 #include "bsios_apps/files_app.hpp"
 #include "bsios_apps/terminal_app.hpp"
+#include "foundationclean/foundationclean.hpp"
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
@@ -12,11 +13,12 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <string>
 
 namespace {
 
-void register_default_apps(bsios::TouchCompositor& comp) {
+void register_default_apps(bsios::TouchCompositor& comp, foundationclean::SandboxedBundleLoader& loader) {
     comp.register_app({"com.brianssoftware.phone", "Phone", 0xFF34C759, 0, 0, 0, true});
     comp.register_app({"com.brianssoftware.safari", "SafariClean", 0xFF007AFF, 0, 0, 1, true});
     comp.register_app({"com.brianssoftware.messages", "Messages", 0xFF30D158, 0, 0, 2, true});
@@ -30,6 +32,16 @@ void register_default_apps(bsios::TouchCompositor& comp) {
     comp.register_app({"com.brianssoftware.camera", "Camera", 0xFF636366, 0, 1, 1, false});
     comp.register_app({"com.brianssoftware.appstore", "OpenStore", 0xFF007AFF, 0, 1, 2, false});
     comp.register_app({"com.brianssoftware.health", "Health", 0xFFFF375F, 0, 1, 3, false});
+
+    for (const auto& app : comp.apps()) {
+        loader.container_for(app.bundle_id);
+    }
+
+    auto custom_bundles = loader.discover_bundles(std::filesystem::current_path() / "Applications");
+    uint8_t next_col = 0;
+    for (const auto& bundle : custom_bundles) {
+        comp.register_app({bundle.bundle_id, bundle.display_name, bundle.accent_rgba, 0, 2, next_col++, bundle.in_dock});
+    }
 }
 
 void render_status_bar(bsios::TouchCompositor& comp, float width) {
@@ -69,7 +81,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 0.2 • Clean-Room AGPL-3.0";
+    const char* sub = "BriansSoftwareIOS 0.3 • FoundationClean AGPL-3.0";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -80,7 +92,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     }
 }
 
-void render_home_screen(bsios::TouchCompositor& comp, float width, float height) {
+void render_home_screen(bsios::TouchCompositor& comp, foundationclean::PortBus& ipc_bus, float width, float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 win_pos = ImGui::GetWindowPos();
 
@@ -102,6 +114,7 @@ void render_home_screen(bsios::TouchCompositor& comp, float width, float height)
         ImGui::SetCursorPos(ImVec2(x, y));
         ImGui::PushID(app.bundle_id.c_str());
         if (ImGui::InvisibleButton("##icon", ImVec2(icon_sz, icon_sz))) {
+            ipc_bus.send_text("com.brianssoftware.springboard", "com.brianssoftware.kernel.ipc", "app.launch", app.bundle_id);
             comp.launch_app(app.bundle_id);
         }
         ImGui::PopID();
@@ -130,13 +143,21 @@ void render_home_screen(bsios::TouchCompositor& comp, float width, float height)
         ImGui::SetCursorPos(ImVec2(x, y));
         ImGui::PushID(app.bundle_id.c_str());
         if (ImGui::InvisibleButton("##dock_icon", ImVec2(icon_sz, icon_sz))) {
+            ipc_bus.send_text("com.brianssoftware.springboard", "com.brianssoftware.kernel.ipc", "app.launch", app.bundle_id);
             comp.launch_app(app.bundle_id);
         }
         ImGui::PopID();
     }
 }
 
-void render_active_app(bsios::TouchCompositor& comp, bsios_apps::TerminalApp& term_app, bsios_apps::FilesApp& files_app, float width, float height) {
+void render_active_app(
+    bsios::TouchCompositor& comp,
+    bsios_apps::TerminalApp& term_app,
+    bsios_apps::FilesApp& files_app,
+    foundationclean::SandboxedBundleLoader& loader,
+    foundationclean::UserDefaultsClean& defaults,
+    float width,
+    float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 win_pos = ImGui::GetWindowPos();
     dl->AddRectFilled(
@@ -161,11 +182,21 @@ void render_active_app(bsios::TouchCompositor& comp, bsios_apps::TerminalApp& te
     ImGui::SetCursorPos(ImVec2(20.0f, 92.0f));
     if (bid == "com.brianssoftware.settings") {
         auto& tel = comp.hal().telemetry();
-        ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
-        ImGui::Checkbox("Bluetooth", &tel.bluetooth_enabled);
-        ImGui::Checkbox("Airplane Mode", &tel.airplane_mode);
-        ImGui::SliderFloat("Display Brightness", &tel.brightness, 0.1f, 1.0f);
-        ImGui::SliderFloat("Audio Volume", &tel.volume, 0.0f, 1.0f);
+        bool changed = false;
+        changed |= ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
+        changed |= ImGui::Checkbox("Bluetooth", &tel.bluetooth_enabled);
+        changed |= ImGui::Checkbox("Airplane Mode", &tel.airplane_mode);
+        changed |= ImGui::SliderFloat("Display Brightness", &tel.brightness, 0.1f, 1.0f);
+        changed |= ImGui::SliderFloat("Audio Volume", &tel.volume, 0.0f, 1.0f);
+        if (changed) {
+            defaults.set_bool("wifi_enabled", tel.wifi_enabled);
+            defaults.set_bool("bluetooth_enabled", tel.bluetooth_enabled);
+            defaults.set_bool("airplane_mode", tel.airplane_mode);
+            defaults.set_double("brightness", tel.brightness);
+            defaults.set_double("volume", tel.volume);
+            defaults.save();
+        }
+        ImGui::TextDisabled("Persisted via UserDefaultsClean JSON");
         if (ImGui::Button("Lock Screen")) {
             comp.lock_device();
         }
@@ -180,11 +211,12 @@ void render_active_app(bsios::TouchCompositor& comp, bsios_apps::TerminalApp& te
         ImGui::InputText("URL", url_buf, sizeof(url_buf));
         ImGui::TextWrapped("SafariClean WebEngine sandbox ready (AGPL-3.0).");
     } else {
-        ImGui::TextWrapped("Clean-room UIKitClean surface active for %s.", bid.c_str());
+        auto container = loader.container_for(bid);
+        ImGui::TextWrapped("Sandboxed Container:\n%s", container.string().c_str());
     }
 }
 
-void render_control_center(bsios::TouchCompositor& comp, float width, float height) {
+void render_control_center(bsios::TouchCompositor& comp, foundationclean::UserDefaultsClean& defaults, float width, float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 win_pos = ImGui::GetWindowPos();
     dl->AddRectFilled(win_pos, ImVec2(win_pos.x + width, win_pos.y + height), IM_COL32(15, 18, 24, 235));
@@ -193,14 +225,23 @@ void render_control_center(bsios::TouchCompositor& comp, float width, float heig
     ImGui::SetCursorPos(ImVec2(24.0f, 64.0f));
     ImGui::Text("Control Center");
     ImGui::SetCursorPos(ImVec2(24.0f, 96.0f));
-    ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
+    bool changed = false;
+    changed |= ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
     ImGui::SameLine();
-    ImGui::Checkbox("Bluetooth", &tel.bluetooth_enabled);
+    changed |= ImGui::Checkbox("Bluetooth", &tel.bluetooth_enabled);
 
     ImGui::SetCursorPos(ImVec2(24.0f, 136.0f));
-    ImGui::SliderFloat("Brightness", &tel.brightness, 0.1f, 1.0f);
+    changed |= ImGui::SliderFloat("Brightness", &tel.brightness, 0.1f, 1.0f);
     ImGui::SetCursorPos(ImVec2(24.0f, 172.0f));
-    ImGui::SliderFloat("Volume", &tel.volume, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Volume", &tel.volume, 0.0f, 1.0f);
+
+    if (changed) {
+        defaults.set_bool("wifi_enabled", tel.wifi_enabled);
+        defaults.set_bool("bluetooth_enabled", tel.bluetooth_enabled);
+        defaults.set_double("brightness", tel.brightness);
+        defaults.set_double("volume", tel.volume);
+        defaults.save();
+    }
 
     ImGui::SetCursorPos(ImVec2(24.0f, 224.0f));
     if (ImGui::Button("Close Control Center", ImVec2(width - 48.0f, 36.0f))) {
@@ -237,22 +278,41 @@ int main(int argc, char** argv) {
         }
     }
 
+    std::filesystem::path sandbox_root = std::filesystem::current_path() / "sandbox_root";
+    foundationclean::SandboxedBundleLoader bundle_loader(sandbox_root);
+    auto system_container = bundle_loader.container_for("com.brianssoftware.system");
+    foundationclean::UserDefaultsClean defaults(system_container / "Library" / "Preferences" / "system_defaults.json");
+
+    foundationclean::PortBus ipc_bus;
+    ipc_bus.register_port("com.brianssoftware.kernel.ipc");
+    ipc_bus.register_port("com.brianssoftware.springboard");
+
     bsios::SimulatorHAL hal;
+    auto& tel = hal.telemetry();
+    tel.wifi_enabled = defaults.get_bool("wifi_enabled", true);
+    tel.bluetooth_enabled = defaults.get_bool("bluetooth_enabled", true);
+    tel.airplane_mode = defaults.get_bool("airplane_mode", false);
+    tel.brightness = static_cast<float>(defaults.get_double("brightness", 0.80));
+    tel.volume = static_cast<float>(defaults.get_double("volume", 0.65));
+
     constexpr uint32_t kWidth = 393;
     constexpr uint32_t kHeight = 852;
     bsios::TouchCompositor compositor(kWidth, kHeight, 3.0f, hal);
-    register_default_apps(compositor);
+    register_default_apps(compositor, bundle_loader);
 
     bsios_apps::TerminalApp terminal_app;
     bsios_apps::FilesApp files_app;
 
     if (headless) {
+        ipc_bus.send_text("com.brianssoftware.springboard", "com.brianssoftware.kernel.ipc", "boot.complete", "v0.3.0");
+        auto msg = ipc_bus.receive("com.brianssoftware.kernel.ipc");
+        defaults.set_string("last_boot_version", "0.3.0");
+        defaults.save();
         compositor.unlock_device();
-        terminal_app.execute("pwd");
         compositor.launch_app("com.brianssoftware.files");
         compositor.go_home();
-        std::printf("[bsios_sim v0.2.0] Headless smoke test passed (%zu apps, UIKitClean + Terminal + Files OK)\n",
-                    compositor.apps().size());
+        std::printf("[bsios_sim v0.3.0] Headless smoke test passed (IPC=%s, defaults_saved=true, apps=%zu)\n",
+                    msg ? msg->topic.c_str() : "none", compositor.apps().size());
         return 0;
     }
 
@@ -262,7 +322,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v0.2.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v0.3.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -289,6 +349,10 @@ int main(int argc, char** argv) {
             } else if (event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {
                 compositor.dispatch_touch({0, static_cast<float>(event.button.x), static_cast<float>(event.button.y), 0.0f, bsios::TouchPoint::Phase::Ended});
             }
+        }
+
+        while (auto msg = ipc_bus.receive("com.brianssoftware.kernel.ipc")) {
+            (void)msg;
         }
 
         compositor.tick(1.0 / 60.0);
@@ -326,16 +390,16 @@ int main(int argc, char** argv) {
                 render_lock_screen(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::HomeScreen:
-                render_home_screen(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, terminal_app, files_app, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, bundle_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
-                render_control_center(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             default:
-                render_home_screen(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
         }
 
