@@ -13,18 +13,23 @@ mkdir -p "${STAGE_DIR}"/{bin,sbin,etc,proc,sys,dev,tmp,var/mobile/sandbox_root,A
 cp "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/etc/LICENSE.AGPL-3.0"
 cat << 'ISSUE' > "${STAGE_DIR}/etc/os-release"
 NAME="BriansSoftwareIOS"
-VERSION="0.6.0"
+VERSION="0.9.0"
 ID=bsios
-PRETTY_NAME="BriansSoftwareIOS 0.6.0 (ARM64 Clean-Room)"
+PRETTY_NAME="BriansSoftwareIOS 0.9.0 (ARM64 Clean-Room)"
 HOME_URL="https://github.com"
 ISSUE
 
-if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1; then
-    echo "[build_image] Cross-compiling ARM64 binaries with aarch64-linux-gnu-g++..."
+if [ -f "${BUILD_ARM64_DIR}/bsios_init" ]; then
+    echo "[build_image] Packaging prebuilt ARM64 bsios_init..."
+    cp "${BUILD_ARM64_DIR}/bsios_init" "${STAGE_DIR}/sbin/init"
+    chmod +x "${STAGE_DIR}/sbin/init"
+elif command -v aarch64-linux-gnu-g++ >/dev/null 2>&1; then
+    echo "[build_image] Cross-compiling static ARM64 binaries with aarch64-linux-gnu-g++..."
     cmake -S "${ROOT_DIR}" -B "${BUILD_ARM64_DIR}" \
         -DCMAKE_SYSTEM_NAME=Linux \
         -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
         -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
+        -DCMAKE_EXE_LINKER_FLAGS="-static" \
         -DBSIOS_BUILD_SIMULATOR=OFF \
         -DBSIOS_TARGET_ARM64=ON
     cmake --build "${BUILD_ARM64_DIR}" -j
@@ -46,7 +51,7 @@ else
     echo "[build_image] No ARM64 cross-compiler detected; packaging rootfs skeleton + source manifest."
     cat << 'STUB' > "${STAGE_DIR}/sbin/init"
 #!/bin/sh
-echo "BriansSoftwareIOS v0.6.0 ARM64 RootFS Skeleton Ready"
+echo "BriansSoftwareIOS v0.9.0 ARM64 RootFS Skeleton Ready"
 exec /bin/sh
 STUB
     chmod +x "${STAGE_DIR}/sbin/init"
