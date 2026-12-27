@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bsios/hal.hpp"
 #include "bsios/shell.hpp"
+#include "bsios_apps/camera_app.hpp"
 #include "bsios_apps/files_app.hpp"
+#include "bsios_apps/maps_app.hpp"
 #include "bsios_apps/messages_app.hpp"
 #include "bsios_apps/notes_app.hpp"
+#include "bsios_apps/photos_app.hpp"
 #include "bsios_apps/safariclean_app.hpp"
 #include "bsios_apps/terminal_app.hpp"
 #include "foundationclean/foundationclean.hpp"
@@ -140,7 +143,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 0.7 • .bsapp Dynamic Loader";
+    const char* sub = "BriansSoftwareIOS 0.8 • Camera, Photos & Maps";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -316,6 +319,9 @@ void render_active_app(
     bsios_apps::NotesApp& notes_app,
     bsios_apps::MessagesApp& messages_app,
     bsios_apps::SafariCleanApp& safari_app,
+    bsios_apps::CameraApp& camera_app,
+    bsios_apps::PhotosApp& photos_app,
+    bsios_apps::MapsApp& maps_app,
     foundationclean::SandboxedBundleLoader& loader,
     foundationclean::DynamicBsAppLoader& plugin_loader,
     foundationclean::UserDefaultsClean& defaults,
@@ -329,26 +335,14 @@ void render_active_app(
         IM_COL32(20, 22, 28, 255));
 
     const auto& bid = comp.foreground_bundle_id();
-    if (bid == "com.brianssoftware.terminal") {
-        term_app.render(width, height);
-        return;
-    }
-    if (bid == "com.brianssoftware.files") {
-        files_app.render(width, height);
-        return;
-    }
-    if (bid == "com.brianssoftware.notes") {
-        notes_app.render(width, height);
-        return;
-    }
-    if (bid == "com.brianssoftware.messages") {
-        messages_app.render(width, height);
-        return;
-    }
-    if (bid == "com.brianssoftware.safari") {
-        safari_app.render(width, height);
-        return;
-    }
+    if (bid == "com.brianssoftware.terminal") { term_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.files") { files_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.notes") { notes_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.messages") { messages_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.safari") { safari_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.camera") { camera_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.photos") { photos_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.maps") { maps_app.render(width, height); return; }
 
     if (auto* plugin = plugin_loader.find_by_bundle_id(bid)) {
         const auto* desc = plugin->descriptor();
@@ -407,9 +401,6 @@ void render_active_app(
             defaults.save();
         }
         ImGui::TextDisabled("Persisted via UserDefaultsClean JSON");
-        if (ImGui::Button("Test PortBus Notification")) {
-            comp.post_notification("com.brianssoftware.settings", "System Alert", "Settings synced to UserDefaultsClean.");
-        }
         if (ImGui::Button("Lock Screen")) {
             comp.lock_device();
         }
@@ -512,18 +503,25 @@ int main(int argc, char** argv) {
     bsios::TouchCompositor compositor(kWidth, kHeight, 3.0f, hal);
     register_default_apps(compositor, bundle_loader, plugin_loader);
 
+    auto photos_container = bundle_loader.container_for("com.brianssoftware.photos");
     bsios_apps::TerminalApp terminal_app;
     bsios_apps::FilesApp files_app;
     bsios_apps::NotesApp notes_app(bundle_loader.container_for("com.brianssoftware.notes"));
     bsios_apps::MessagesApp messages_app(bundle_loader.container_for("com.brianssoftware.messages"), ipc_bus);
     bsios_apps::SafariCleanApp safari_app(bundle_loader.container_for("com.brianssoftware.safari"));
+    bsios_apps::CameraApp camera_app(photos_container, ipc_bus);
+    bsios_apps::PhotosApp photos_app(photos_container);
+    bsios_apps::MapsApp maps_app(bundle_loader.container_for("com.brianssoftware.maps"));
 
     if (headless) {
+        camera_app.capture_snapshot();
+        photos_app.refresh_library();
+        std::string osm = maps_app.tile_url();
         compositor.unlock_device();
-        compositor.launch_app("com.brianssoftware.calculator");
+        compositor.launch_app("com.brianssoftware.photos");
         compositor.go_home();
-        std::printf("[bsios_sim v0.7.0] Headless smoke test passed (total_apps=%zu, dynamic_bsapp=%zu)\n",
-                    compositor.apps().size(), plugin_loader.loaded_apps().size());
+        std::printf("[bsios_sim v0.8.0] Headless smoke test passed (photos=%zu, osm_tile=%s)\n",
+                    photos_app.photo_count(), osm.c_str());
         return 0;
     }
 
@@ -533,7 +531,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v0.7.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v0.8.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -563,9 +561,12 @@ int main(int argc, char** argv) {
         }
 
         while (auto msg = ipc_bus.receive("com.brianssoftware.kernel.ipc")) {
+            std::string text(msg->payload.begin(), msg->payload.end());
             if (msg->topic == "message.sent") {
-                std::string text(msg->payload.begin(), msg->payload.end());
                 compositor.post_notification(msg->sender_port, "Messages", text);
+            } else if (msg->topic == "photo.captured") {
+                photos_app.refresh_library();
+                compositor.post_notification("com.brianssoftware.photos", "Camera Capture", "Saved " + text);
             }
         }
 
@@ -615,7 +616,7 @@ int main(int argc, char** argv) {
                 render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, camera_app, photos_app, maps_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
