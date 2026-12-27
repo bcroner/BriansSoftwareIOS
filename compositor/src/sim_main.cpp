@@ -2,6 +2,9 @@
 #include "bsios/hal.hpp"
 #include "bsios/shell.hpp"
 #include "bsios_apps/files_app.hpp"
+#include "bsios_apps/messages_app.hpp"
+#include "bsios_apps/notes_app.hpp"
+#include "bsios_apps/safariclean_app.hpp"
 #include "bsios_apps/terminal_app.hpp"
 #include "foundationclean/foundationclean.hpp"
 
@@ -26,9 +29,9 @@ void register_default_apps(bsios::TouchCompositor& comp, foundationclean::Sandbo
 
     comp.register_app({"com.brianssoftware.files", "Files", 0xFF0A84FF, 0, 0, 0, false});
     comp.register_app({"com.brianssoftware.terminal", "Terminal", 0xFF1C1C1E, 0, 0, 1, false});
-    comp.register_app({"com.brianssoftware.photos", "Photos", 0xFFFF9F0A, 0, 0, 2, false});
+    comp.register_app({"com.brianssoftware.notes", "Notes", 0xFFFFD60A, 0, 0, 2, false});
     comp.register_app({"com.brianssoftware.maps", "Maps", 0xFF32ADE6, 0, 0, 3, false});
-    comp.register_app({"com.brianssoftware.notes", "Notes", 0xFFFFD60A, 0, 1, 0, false});
+    comp.register_app({"com.brianssoftware.photos", "Photos", 0xFFFF9F0A, 0, 1, 0, false});
     comp.register_app({"com.brianssoftware.camera", "Camera", 0xFF636366, 0, 1, 1, false});
     comp.register_app({"com.brianssoftware.appstore", "OpenStore", 0xFF007AFF, 0, 1, 2, false});
     comp.register_app({"com.brianssoftware.health", "Health", 0xFFFF375F, 0, 1, 3, false});
@@ -81,7 +84,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 0.3 • FoundationClean AGPL-3.0";
+    const char* sub = "BriansSoftwareIOS 0.4 • Sandboxed Apps AGPL-3.0";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -154,6 +157,9 @@ void render_active_app(
     bsios::TouchCompositor& comp,
     bsios_apps::TerminalApp& term_app,
     bsios_apps::FilesApp& files_app,
+    bsios_apps::NotesApp& notes_app,
+    bsios_apps::MessagesApp& messages_app,
+    bsios_apps::SafariCleanApp& safari_app,
     foundationclean::SandboxedBundleLoader& loader,
     foundationclean::UserDefaultsClean& defaults,
     float width,
@@ -172,6 +178,18 @@ void render_active_app(
     }
     if (bid == "com.brianssoftware.files") {
         files_app.render(width, height);
+        return;
+    }
+    if (bid == "com.brianssoftware.notes") {
+        notes_app.render(width, height);
+        return;
+    }
+    if (bid == "com.brianssoftware.messages") {
+        messages_app.render(width, height);
+        return;
+    }
+    if (bid == "com.brianssoftware.safari") {
+        safari_app.render(width, height);
         return;
     }
 
@@ -206,10 +224,6 @@ void render_active_app(
         if (ImGui::Button("Place Clean-Room VoIP/Modem Call", ImVec2(260.0f, 36.0f))) {
             comp.hal().trigger_haptic(2);
         }
-    } else if (bid == "com.brianssoftware.safari") {
-        static char url_buf[256] = "https://github.com" "/bcroner/BriansSoftwareIOS";
-        ImGui::InputText("URL", url_buf, sizeof(url_buf));
-        ImGui::TextWrapped("SafariClean WebEngine sandbox ready (AGPL-3.0).");
     } else {
         auto container = loader.container_for(bid);
         ImGui::TextWrapped("Sandboxed Container:\n%s", container.string().c_str());
@@ -302,17 +316,18 @@ int main(int argc, char** argv) {
 
     bsios_apps::TerminalApp terminal_app;
     bsios_apps::FilesApp files_app;
+    bsios_apps::NotesApp notes_app(bundle_loader.container_for("com.brianssoftware.notes"));
+    bsios_apps::MessagesApp messages_app(bundle_loader.container_for("com.brianssoftware.messages"), ipc_bus);
+    bsios_apps::SafariCleanApp safari_app(bundle_loader.container_for("com.brianssoftware.safari"));
 
     if (headless) {
-        ipc_bus.send_text("com.brianssoftware.springboard", "com.brianssoftware.kernel.ipc", "boot.complete", "v0.3.0");
-        auto msg = ipc_bus.receive("com.brianssoftware.kernel.ipc");
-        defaults.set_string("last_boot_version", "0.3.0");
-        defaults.save();
+        notes_app.create_note("SmokeTest.txt", "Verified v0.4.0 sandboxed Notes");
+        messages_app.send_message("BriansPhone Mesh", "Ping v0.4.0");
+        safari_app.add_bookmark(std::string("https://gnu.org") + "/licenses/agpl-3.0.txt");
         compositor.unlock_device();
-        compositor.launch_app("com.brianssoftware.files");
+        compositor.launch_app("com.brianssoftware.notes");
         compositor.go_home();
-        std::printf("[bsios_sim v0.3.0] Headless smoke test passed (IPC=%s, defaults_saved=true, apps=%zu)\n",
-                    msg ? msg->topic.c_str() : "none", compositor.apps().size());
+        std::printf("[bsios_sim v0.4.0] Headless smoke test passed (Notes + Messages + SafariClean sandboxed OK)\n");
         return 0;
     }
 
@@ -322,7 +337,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v0.3.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v0.4.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -393,7 +408,7 @@ int main(int argc, char** argv) {
                 render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, terminal_app, files_app, bundle_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, bundle_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));

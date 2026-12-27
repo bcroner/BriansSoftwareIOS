@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
-project(BriansSoftwareIOS VERSION 0.3.0 LANGUAGES C CXX)
+project(BriansSoftwareIOS VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,10 +53,16 @@ if(BSIOS_BUILD_SIMULATOR)
     add_library(bsios_apps STATIC
         apps/Terminal/src/terminal_app.cpp
         apps/Files/src/files_app.cpp
+        apps/Notes/src/notes_app.cpp
+        apps/Messages/src/messages_app.cpp
+        apps/SafariClean/src/safariclean_app.cpp
     )
     target_include_directories(bsios_apps PUBLIC
         apps/Terminal/include
         apps/Files/include
+        apps/Notes/include
+        apps/Messages/include
+        apps/SafariClean/include
     )
     target_link_libraries(bsios_apps PUBLIC bsios_uikitclean bsios_foundation imgui)
 
