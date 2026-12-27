@@ -27,6 +27,12 @@ void TouchCompositor::launch_app(const std::string& bundle_id) {
     active_bundle_id_ = bundle_id;
     overlay_ = SystemOverlay::None;
     cc_pull_progress_ = 0.0f;
+
+    recent_bundles_.erase(std::remove(recent_bundles_.begin(), recent_bundles_.end(), bundle_id), recent_bundles_.end());
+    recent_bundles_.insert(recent_bundles_.begin(), bundle_id);
+    if (recent_bundles_.size() > 8) {
+        recent_bundles_.resize(8);
+    }
     hal_.trigger_haptic(1);
 }
 
@@ -47,28 +53,88 @@ void TouchCompositor::toggle_control_center() {
     }
 }
 
+void TouchCompositor::open_app_switcher() {
+    if (overlay_ == SystemOverlay::AppSwitcher) {
+        overlay_ = active_bundle_id_.empty() ? SystemOverlay::HomeScreen : SystemOverlay::None;
+    } else if (overlay_ != SystemOverlay::LockScreen) {
+        overlay_ = SystemOverlay::AppSwitcher;
+        hal_.trigger_haptic(1);
+    }
+}
+
+void TouchCompositor::close_app_card(const std::string& bundle_id) {
+    recent_bundles_.erase(std::remove(recent_bundles_.begin(), recent_bundles_.end(), bundle_id), recent_bundles_.end());
+    if (active_bundle_id_ == bundle_id) {
+        active_bundle_id_.clear();
+    }
+    hal_.trigger_haptic(1);
+}
+
+void TouchCompositor::open_notification_center() {
+    if (overlay_ == SystemOverlay::NotificationCenter) {
+        overlay_ = active_bundle_id_.empty() ? SystemOverlay::HomeScreen : SystemOverlay::None;
+    } else {
+        overlay_ = SystemOverlay::NotificationCenter;
+    }
+}
+
+void TouchCompositor::post_notification(const std::string& source_bundle, const std::string& title, const std::string& body) {
+    notifications_.insert(notifications_.begin(), SystemNotification{next_notif_id_++, source_bundle, title, body, 4.5});
+    if (notifications_.size() > 20) {
+        notifications_.resize(20);
+    }
+    hal_.trigger_haptic(1);
+}
+
+void TouchCompositor::dismiss_notification(uint64_t id) {
+    notifications_.erase(
+        std::remove_if(notifications_.begin(), notifications_.end(), [id](const auto& n) { return n.id == id; }),
+        notifications_.end());
+}
+
+void TouchCompositor::clear_all_notifications() {
+    notifications_.clear();
+}
+
+const SystemNotification* TouchCompositor::active_banner() const noexcept {
+    for (const auto& n : notifications_) {
+        if (n.remaining_banner_sec > 0.0) {
+            return &n;
+        }
+    }
+    return nullptr;
+}
+
 void TouchCompositor::dispatch_touch(const TouchPoint& point) {
     if (point.phase == TouchPoint::Phase::Began) {
         tracking_touch_ = true;
+        touch_began_sec_ = elapsed_sec_;
         gesture_start_x_ = point.x;
         gesture_start_y_ = point.y;
     } else if (point.phase == TouchPoint::Phase::Moved && tracking_touch_) {
         float dy = point.y - gesture_start_y_;
         if (overlay_ == SystemOverlay::LockScreen && dy < 0.0f) {
             lock_drag_offset_ = -dy;
-        } else if (gesture_start_y_ < 48.0f && gesture_start_x_ > width_ * 0.55f && dy > 0.0f) {
-            cc_pull_progress_ = std::clamp(dy / 180.0f, 0.0f, 1.0f);
-            if (cc_pull_progress_ > 0.35f) {
+        } else if (gesture_start_y_ < 48.0f && dy > 45.0f && overlay_ != SystemOverlay::LockScreen) {
+            if (gesture_start_x_ > width_ * 0.55f) {
+                cc_pull_progress_ = std::clamp(dy / 180.0f, 0.0f, 1.0f);
                 overlay_ = SystemOverlay::ControlCenter;
+            } else {
+                overlay_ = SystemOverlay::NotificationCenter;
             }
         }
     } else if (point.phase == TouchPoint::Phase::Ended || point.phase == TouchPoint::Phase::Cancelled) {
         if (tracking_touch_) {
             float dy = point.y - gesture_start_y_;
+            double hold_duration = elapsed_sec_ - touch_began_sec_;
             if (overlay_ == SystemOverlay::LockScreen && dy < -110.0f) {
                 unlock_device();
             } else if (gesture_start_y_ > height_ - 44.0f && dy < -75.0f && overlay_ != SystemOverlay::LockScreen) {
-                go_home();
+                if (hold_duration >= 0.28) {
+                    open_app_switcher();
+                } else {
+                    go_home();
+                }
             }
         }
         tracking_touch_ = false;
@@ -76,6 +142,13 @@ void TouchCompositor::dispatch_touch(const TouchPoint& point) {
     }
 }
 
-void TouchCompositor::tick(double /*dt_seconds*/) {}
+void TouchCompositor::tick(double dt_seconds) {
+    elapsed_sec_ += dt_seconds;
+    for (auto& n : notifications_) {
+        if (n.remaining_banner_sec > 0.0) {
+            n.remaining_banner_sec = std::max(0.0, n.remaining_banner_sec - dt_seconds);
+        }
+    }
+}
 
 } // namespace bsios

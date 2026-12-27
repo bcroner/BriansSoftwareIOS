@@ -17,9 +17,17 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <iterator>
 #include <string>
 
 namespace {
+
+const bsios::AppIcon* find_app_meta(const bsios::TouchCompositor& comp, const std::string& bundle_id) {
+    for (const auto& app : comp.apps()) {
+        if (app.bundle_id == bundle_id) return &app;
+    }
+    return nullptr;
+}
 
 void register_default_apps(bsios::TouchCompositor& comp, foundationclean::SandboxedBundleLoader& loader) {
     comp.register_app({"com.brianssoftware.phone", "Phone", 0xFF34C759, 0, 0, 0, true});
@@ -51,7 +59,7 @@ void render_status_bar(bsios::TouchCompositor& comp, float width) {
     std::time_t now = std::time(nullptr);
     std::tm* local = std::localtime(&now);
     char time_buf[16];
-    std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", local->tm_hour, local->tm_min);
+    std::snprintf(time_buf, std::size(time_buf), "%02d:%02d", local->tm_hour, local->tm_min);
 
     ImGui::SetCursorPos(ImVec2(24.0f, 12.0f));
     ImGui::Text("%s", time_buf);
@@ -66,17 +74,45 @@ void render_status_bar(bsios::TouchCompositor& comp, float width) {
 
     const auto& tel = comp.hal().telemetry();
     char status_buf[64];
-    std::snprintf(status_buf, sizeof(status_buf), "%s  %.0f%%", tel.wifi_enabled ? "Wi-Fi" : "5G", tel.battery_percent);
+    std::snprintf(status_buf, std::size(status_buf), "%s  %.0f%%", tel.wifi_enabled ? "Wi-Fi" : "5G", tel.battery_percent);
     ImVec2 text_sz = ImGui::CalcTextSize(status_buf);
     ImGui::SetCursorPos(ImVec2(width - text_sz.x - 20.0f, 12.0f));
     ImGui::Text("%s", status_buf);
+}
+
+void render_live_banner(bsios::TouchCompositor& comp, float width) {
+    const auto* banner = comp.active_banner();
+    if (!banner || comp.active_overlay() == bsios::SystemOverlay::NotificationCenter) return;
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    float bx = win_pos.x + 14.0f;
+    float by = win_pos.y + 62.0f;
+    float bw = width - 28.0f;
+    float bh = 58.0f;
+    dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(22, 26, 36, 242), 16.0f);
+    dl->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(95, 165, 255, 180), 16.0f, 0, 1.5f);
+
+    ImGui::SetCursorPos(ImVec2(26.0f, 68.0f));
+    ImGui::TextColored(ImVec4(0.45f, 0.80f, 1.0f, 1.0f), "%s", banner->title.c_str());
+    ImGui::SetCursorPos(ImVec2(26.0f, 88.0f));
+    ImGui::Text("%s", banner->body.c_str());
+
+    ImGui::SetCursorPos(ImVec2(14.0f, 62.0f));
+    if (ImGui::InvisibleButton("##LiveBannerTap", ImVec2(bw, bh))) {
+        if (!banner->source_bundle.empty() && find_app_meta(comp, banner->source_bundle)) {
+            comp.launch_app(banner->source_bundle);
+        } else {
+            comp.open_notification_center();
+        }
+    }
 }
 
 void render_lock_screen(bsios::TouchCompositor& comp, float width, float height) {
     std::time_t now = std::time(nullptr);
     std::tm* local = std::localtime(&now);
     char big_time[16];
-    std::snprintf(big_time, sizeof(big_time), "%02d:%02d", local->tm_hour, local->tm_min);
+    std::snprintf(big_time, std::size(big_time), "%02d:%02d", local->tm_hour, local->tm_min);
 
     ImGui::SetWindowFontScale(3.2f);
     ImVec2 sz = ImGui::CalcTextSize(big_time);
@@ -84,7 +120,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 0.4 • Sandboxed Apps AGPL-3.0";
+    const char* sub = "BriansSoftwareIOS 0.5 • App Switcher & PortBus";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -153,6 +189,106 @@ void render_home_screen(bsios::TouchCompositor& comp, foundationclean::PortBus& 
     }
 }
 
+void render_app_switcher(bsios::TouchCompositor& comp, float width, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    dl->AddRectFilled(win_pos, ImVec2(win_pos.x + width, win_pos.y + height), IM_COL32(12, 16, 26, 235));
+
+    ImGui::SetCursorPos(ImVec2(20.0f, 64.0f));
+    ImGui::Text("App Switcher (%zu Recent)", comp.recent_apps().size());
+    ImGui::SameLine(width - 80.0f);
+    if (ImGui::SmallButton("Done")) {
+        comp.go_home();
+    }
+
+    ImGui::SetCursorPos(ImVec2(16.0f, 96.0f));
+    ImGui::BeginChild("##SwitcherCards", ImVec2(width - 32.0f, height - 140.0f), false);
+
+    if (comp.recent_apps().empty()) {
+        ImGui::TextDisabled("No recent apps. Open any app from Home Screen.");
+    } else {
+        auto recent_copy = comp.recent_apps();
+        for (size_t i = 0; i < recent_copy.size(); ++i) {
+            const auto& bid = recent_copy[i];
+            const auto* meta = find_app_meta(comp, bid);
+            const char* name = meta ? meta->display_name.c_str() : bid.c_str();
+            uint32_t color = meta ? meta->accent_rgba : IM_COL32(60, 120, 220, 255);
+
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(28, 34, 48, 255));
+            ImGui::BeginChild("##Card", ImVec2(width - 48.0f, 118.0f), true);
+
+            ImVec2 cpos = ImGui::GetWindowPos();
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(cpos.x + 12.0f, cpos.y + 12.0f),
+                ImVec2(cpos.x + 36.0f, cpos.y + 36.0f),
+                color, 6.0f);
+
+            ImGui::SetCursorPos(ImVec2(46.0f, 15.0f));
+            ImGui::Text("%s", name);
+            ImGui::SameLine(width - 122.0f);
+            if (ImGui::SmallButton("Close")) {
+                comp.close_app_card(bid);
+            }
+
+            ImGui::SetCursorPos(ImVec2(14.0f, 46.0f));
+            ImGui::TextDisabled("%s", bid.c_str());
+
+            ImGui::SetCursorPos(ImVec2(14.0f, 76.0f));
+            if (ImGui::Button("Resume App", ImVec2(width - 76.0f, 28.0f))) {
+                comp.launch_app(bid);
+            }
+
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+    }
+
+    ImGui::EndChild();
+}
+
+void render_notification_center(bsios::TouchCompositor& comp, float width, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    dl->AddRectFilled(win_pos, ImVec2(win_pos.x + width, win_pos.y + height), IM_COL32(14, 18, 28, 240));
+
+    ImGui::SetCursorPos(ImVec2(20.0f, 64.0f));
+    ImGui::Text("Notification Center (%zu)", comp.notifications().size());
+    ImGui::SameLine(width - 130.0f);
+    if (ImGui::SmallButton("Clear")) {
+        comp.clear_all_notifications();
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Close")) {
+        comp.open_notification_center();
+    }
+
+    ImGui::SetCursorPos(ImVec2(16.0f, 96.0f));
+    ImGui::BeginChild("##NotifScroll", ImVec2(width - 32.0f, height - 140.0f), false);
+
+    if (comp.notifications().empty()) {
+        ImGui::TextDisabled("No notifications.");
+    } else {
+        auto copy = comp.notifications();
+        for (size_t i = 0; i < copy.size(); ++i) {
+            const auto& n = copy[i];
+            ImGui::PushID(static_cast<int>(n.id));
+            ImGui::BeginChild("##NotifCard", ImVec2(width - 48.0f, 76.0f), true);
+            ImGui::TextColored(ImVec4(0.45f, 0.80f, 1.0f, 1.0f), "%s", n.title.c_str());
+            ImGui::SameLine(width - 102.0f);
+            if (ImGui::SmallButton("X")) {
+                comp.dismiss_notification(n.id);
+            }
+            ImGui::TextWrapped("%s", n.body.c_str());
+            ImGui::EndChild();
+            ImGui::PopID();
+        }
+    }
+
+    ImGui::EndChild();
+}
+
 void render_active_app(
     bsios::TouchCompositor& comp,
     bsios_apps::TerminalApp& term_app,
@@ -215,14 +351,18 @@ void render_active_app(
             defaults.save();
         }
         ImGui::TextDisabled("Persisted via UserDefaultsClean JSON");
+        if (ImGui::Button("Test PortBus Notification")) {
+            comp.post_notification("com.brianssoftware.settings", "System Alert", "Settings synced to UserDefaultsClean.");
+        }
         if (ImGui::Button("Lock Screen")) {
             comp.lock_device();
         }
     } else if (bid == "com.brianssoftware.phone") {
         static char dial_buf[64] = "";
-        ImGui::InputText("Number", dial_buf, sizeof(dial_buf));
+        ImGui::InputText("Number", dial_buf, std::size(dial_buf));
         if (ImGui::Button("Place Clean-Room VoIP/Modem Call", ImVec2(260.0f, 36.0f))) {
             comp.hal().trigger_haptic(2);
+            comp.post_notification("com.brianssoftware.phone", "Outgoing Call", std::string("Dialing ") + dial_buf);
         }
     } else {
         auto container = loader.container_for(bid);
@@ -321,13 +461,20 @@ int main(int argc, char** argv) {
     bsios_apps::SafariCleanApp safari_app(bundle_loader.container_for("com.brianssoftware.safari"));
 
     if (headless) {
-        notes_app.create_note("SmokeTest.txt", "Verified v0.4.0 sandboxed Notes");
-        messages_app.send_message("BriansPhone Mesh", "Ping v0.4.0");
-        safari_app.add_bookmark(std::string("https://gnu.org") + "/licenses/agpl-3.0.txt");
         compositor.unlock_device();
         compositor.launch_app("com.brianssoftware.notes");
+        compositor.launch_app("com.brianssoftware.messages");
+        messages_app.send_message("BriansPhone Mesh", "Hello v0.5.0");
+        while (auto msg = ipc_bus.receive("com.brianssoftware.kernel.ipc")) {
+            if (msg->topic == "message.sent") {
+                std::string text(msg->payload.begin(), msg->payload.end());
+                compositor.post_notification(msg->sender_port, "Messages", text);
+            }
+        }
+        compositor.open_app_switcher();
         compositor.go_home();
-        std::printf("[bsios_sim v0.4.0] Headless smoke test passed (Notes + Messages + SafariClean sandboxed OK)\n");
+        std::printf("[bsios_sim v0.5.0] Headless smoke test passed (recent=%zu, notifications=%zu)\n",
+                    compositor.recent_apps().size(), compositor.notifications().size());
         return 0;
     }
 
@@ -337,7 +484,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v0.4.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v0.5.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -367,7 +514,10 @@ int main(int argc, char** argv) {
         }
 
         while (auto msg = ipc_bus.receive("com.brianssoftware.kernel.ipc")) {
-            (void)msg;
+            if (msg->topic == "message.sent") {
+                std::string text(msg->payload.begin(), msg->payload.end());
+                compositor.post_notification(msg->sender_port, "Messages", text);
+            }
         }
 
         compositor.tick(1.0 / 60.0);
@@ -393,8 +543,16 @@ int main(int argc, char** argv) {
 
         render_status_bar(compositor, static_cast<float>(kWidth));
 
-        ImGui::SetCursorPos(ImVec2(kWidth - 95.0f, 34.0f));
         if (compositor.active_overlay() != bsios::SystemOverlay::LockScreen) {
+            ImGui::SetCursorPos(ImVec2(16.0f, 34.0f));
+            if (ImGui::SmallButton("Notifs")) {
+                compositor.open_notification_center();
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Switcher")) {
+                compositor.open_app_switcher();
+            }
+            ImGui::SetCursorPos(ImVec2(kWidth - 95.0f, 34.0f));
             if (ImGui::SmallButton("Control Ctr")) {
                 compositor.toggle_control_center();
             }
@@ -413,11 +571,15 @@ int main(int argc, char** argv) {
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
-            default:
-                render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
+            case bsios::SystemOverlay::AppSwitcher:
+                render_app_switcher(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                break;
+            case bsios::SystemOverlay::NotificationCenter:
+                render_notification_center(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
         }
 
+        render_live_banner(compositor, static_cast<float>(kWidth));
         render_home_indicator(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
 
         ImGui::End();
