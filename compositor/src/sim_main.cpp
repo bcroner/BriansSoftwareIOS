@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "bsios/hal.hpp"
+#include "bsios/shell.hpp"
+
+#include "imgui.h"
+#include "imgui_impl_sdl2.h"
+#include "imgui_impl_sdlrenderer2.h"
+#include <SDL.h>
+
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <string>
+
+namespace {
+
+void register_default_apps(bsios::TouchCompositor& comp) {
+    comp.register_app({"com.brianssoftware.phone", "Phone", 0xFF34C759, 0, 0, 0, true});
+    comp.register_app({"com.brianssoftware.safari", "SafariClean", 0xFF007AFF, 0, 0, 1, true});
+    comp.register_app({"com.brianssoftware.messages", "Messages", 0xFF30D158, 0, 0, 2, true});
+    comp.register_app({"com.brianssoftware.settings", "Settings", 0xFF8E8E93, 0, 0, 3, true});
+
+    comp.register_app({"com.brianssoftware.files", "Files", 0xFF0A84FF, 0, 0, 0, false});
+    comp.register_app({"com.brianssoftware.camera", "Camera", 0xFF636366, 0, 0, 1, false});
+    comp.register_app({"com.brianssoftware.photos", "Photos", 0xFFFF9F0A, 0, 0, 2, false});
+    comp.register_app({"com.brianssoftware.maps", "Maps", 0xFF32ADE6, 0, 0, 3, false});
+    comp.register_app({"com.brianssoftware.notes", "Notes", 0xFFFFD60A, 0, 1, 0, false});
+    comp.register_app({"com.brianssoftware.terminal", "Terminal", 0xFF1C1C1E, 0, 1, 1, false});
+    comp.register_app({"com.brianssoftware.appstore", "OpenStore", 0xFF007AFF, 0, 1, 2, false});
+    comp.register_app({"com.brianssoftware.health", "Health", 0xFFFF375F, 0, 1, 3, false});
+}
+
+void render_status_bar(bsios::TouchCompositor& comp, float width) {
+    std::time_t now = std::time(nullptr);
+    std::tm* local = std::localtime(&now);
+    char time_buf[16];
+    std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", local->tm_hour, local->tm_min);
+
+    ImGui::SetCursorPos(ImVec2(24.0f, 12.0f));
+    ImGui::Text("%s", time_buf);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    float pill_w = 110.0f;
+    float pill_h = 26.0f;
+    float pill_x = win_pos.x + (width - pill_w) * 0.5f;
+    float pill_y = win_pos.y + 8.0f;
+    dl->AddRectFilled(ImVec2(pill_x, pill_y), ImVec2(pill_x + pill_w, pill_y + pill_h), IM_COL32(10, 10, 12, 255), 13.0f);
+
+    const auto& tel = comp.hal().telemetry();
+    char status_buf[64];
+    std::snprintf(status_buf, sizeof(status_buf), "%s  %.0f%%", tel.wifi_enabled ? "Wi-Fi" : "5G", tel.battery_percent);
+    ImVec2 text_sz = ImGui::CalcTextSize(status_buf);
+    ImGui::SetCursorPos(ImVec2(width - text_sz.x - 20.0f, 12.0f));
+    ImGui::Text("%s", status_buf);
+}
+
+void render_lock_screen(bsios::TouchCompositor& comp, float width, float height) {
+    std::time_t now = std::time(nullptr);
+    std::tm* local = std::localtime(&now);
+    char big_time[16];
+    std::snprintf(big_time, sizeof(big_time), "%02d:%02d", local->tm_hour, local->tm_min);
+
+    ImGui::SetWindowFontScale(3.2f);
+    ImVec2 sz = ImGui::CalcTextSize(big_time);
+    ImGui::SetCursorPos(ImVec2((width - sz.x) * 0.5f, 110.0f - comp.lock_drag_offset() * 0.4f));
+    ImGui::Text("%s", big_time);
+    ImGui::SetWindowFontScale(1.0f);
+
+    const char* sub = "BriansSoftwareIOS 1.0 • Clean-Room AGPL-3.0";
+    ImVec2 sub_sz = ImGui::CalcTextSize(sub);
+    ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
+    ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
+
+    ImGui::SetCursorPos(ImVec2((width - 180.0f) * 0.5f, height - 110.0f));
+    if (ImGui::Button("Swipe Up / Tap to Unlock", ImVec2(180.0f, 38.0f))) {
+        comp.unlock_device();
+    }
+}
+
+void render_home_screen(bsios::TouchCompositor& comp, float width, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+
+    const float pad_x = 26.0f;
+    const float start_y = 74.0f;
+    const float icon_sz = 62.0f;
+    const float col_step = (width - pad_x * 2.0f - icon_sz) / 3.0f;
+    const float row_step = 96.0f;
+
+    for (const auto& app : comp.apps()) {
+        if (app.in_dock) continue;
+        float x = pad_x + app.col * col_step;
+        float y = start_y + app.row * row_step;
+
+        ImVec2 p0(win_pos.x + x, win_pos.y + y);
+        ImVec2 p1(p0.x + icon_sz, p0.y + icon_sz);
+        dl->AddRectFilled(p0, p1, app.accent_rgba, 15.0f);
+
+        ImGui::SetCursorPos(ImVec2(x, y));
+        ImGui::PushID(app.bundle_id.c_str());
+        if (ImGui::InvisibleButton("##icon", ImVec2(icon_sz, icon_sz))) {
+            comp.launch_app(app.bundle_id);
+        }
+        ImGui::PopID();
+
+        ImVec2 lbl_sz = ImGui::CalcTextSize(app.display_name.c_str());
+        ImGui::SetCursorPos(ImVec2(x + (icon_sz - lbl_sz.x) * 0.5f, y + icon_sz + 5.0f));
+        ImGui::Text("%s", app.display_name.c_str());
+    }
+
+    float dock_h = 86.0f;
+    float dock_y = height - dock_h - 24.0f;
+    dl->AddRectFilled(
+        ImVec2(win_pos.x + 14.0f, win_pos.y + dock_y),
+        ImVec2(win_pos.x + width - 14.0f, win_pos.y + dock_y + dock_h),
+        IM_COL32(255, 255, 255, 42), 24.0f);
+
+    for (const auto& app : comp.apps()) {
+        if (!app.in_dock) continue;
+        float x = pad_x + app.col * col_step;
+        float y = dock_y + 12.0f;
+
+        ImVec2 p0(win_pos.x + x, win_pos.y + y);
+        ImVec2 p1(p0.x + icon_sz, p0.y + icon_sz);
+        dl->AddRectFilled(p0, p1, app.accent_rgba, 15.0f);
+
+        ImGui::SetCursorPos(ImVec2(x, y));
+        ImGui::PushID(app.bundle_id.c_str());
+        if (ImGui::InvisibleButton("##dock_icon", ImVec2(icon_sz, icon_sz))) {
+            comp.launch_app(app.bundle_id);
+        }
+        ImGui::PopID();
+    }
+}
+
+void render_active_app(bsios::TouchCompositor& comp, float width, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    dl->AddRectFilled(
+        ImVec2(win_pos.x, win_pos.y + 42.0f),
+        ImVec2(win_pos.x + width, win_pos.y + height),
+        IM_COL32(24, 26, 32, 255));
+
+    ImGui::SetCursorPos(ImVec2(20.0f, 56.0f));
+    ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "Running App: %s", comp.foreground_bundle_id().c_str());
+    ImGui::Separator();
+
+    ImGui::SetCursorPos(ImVec2(20.0f, 92.0f));
+    if (comp.foreground_bundle_id() == "com.brianssoftware.settings") {
+        auto& tel = comp.hal().telemetry();
+        ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
+        ImGui::Checkbox("Bluetooth", &tel.bluetooth_enabled);
+        ImGui::Checkbox("Airplane Mode", &tel.airplane_mode);
+        ImGui::SliderFloat("Display Brightness", &tel.brightness, 0.1f, 1.0f);
+        ImGui::SliderFloat("Audio Volume", &tel.volume, 0.0f, 1.0f);
+        if (ImGui::Button("Lock Screen")) {
+            comp.lock_device();
+        }
+    } else if (comp.foreground_bundle_id() == "com.brianssoftware.phone") {
+        static char dial_buf[64] = "";
+        ImGui::InputText("Number", dial_buf, sizeof(dial_buf));
+        if (ImGui::Button("Place Clean-Room VoIP/Modem Call", ImVec2(260.0f, 36.0f))) {
+            comp.hal().trigger_haptic(2);
+        }
+    } else if (comp.foreground_bundle_id() == "com.brianssoftware.safari") {
+        static char url_buf[256] = "https://github.com" "/bcroner/BriansSoftwareIOS";
+        ImGui::InputText("URL", url_buf, sizeof(url_buf));
+        ImGui::TextWrapped("SafariClean WebEngine sandbox ready (AGPL-3.0).");
+    } else {
+        ImGui::TextWrapped("Clean-room UIKitClean surface active for %s.", comp.foreground_bundle_id().c_str());
+    }
+}
+
+void render_control_center(bsios::TouchCompositor& comp, float width, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    dl->AddRectFilled(win_pos, ImVec2(win_pos.x + width, win_pos.y + height), IM_COL32(15, 18, 24, 235));
+
+    auto& tel = comp.hal().telemetry();
+    ImGui::SetCursorPos(ImVec2(24.0f, 64.0f));
+    ImGui::Text("Control Center");
+    ImGui::SetCursorPos(ImVec2(24.0f, 96.0f));
+    ImGui::Checkbox("Wi-Fi", &tel.wifi_enabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Bluetooth", &tel.bluetooth_enabled);
+
+    ImGui::SetCursorPos(ImVec2(24.0f, 136.0f));
+    ImGui::SliderFloat("Brightness", &tel.brightness, 0.1f, 1.0f);
+    ImGui::SetCursorPos(ImVec2(24.0f, 172.0f));
+    ImGui::SliderFloat("Volume", &tel.volume, 0.0f, 1.0f);
+
+    ImGui::SetCursorPos(ImVec2(24.0f, 224.0f));
+    if (ImGui::Button("Close Control Center", ImVec2(width - 48.0f, 36.0f))) {
+        comp.toggle_control_center();
+    }
+}
+
+void render_home_indicator(bsios::TouchCompositor& comp, float width, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    float bar_w = 134.0f;
+    float bar_h = 5.0f;
+    float bar_x = win_pos.x + (width - bar_w) * 0.5f;
+    float bar_y = win_pos.y + height - 13.0f;
+    dl->AddRectFilled(ImVec2(bar_x, bar_y), ImVec2(bar_x + bar_w, bar_y + bar_h), IM_COL32(255, 255, 255, 210), 2.5f);
+
+    ImGui::SetCursorPos(ImVec2((width - bar_w) * 0.5f, height - 26.0f));
+    if (ImGui::InvisibleButton("##home_bar", ImVec2(bar_w, 24.0f))) {
+        if (comp.active_overlay() == bsios::SystemOverlay::LockScreen) {
+            comp.unlock_device();
+        } else {
+            comp.go_home();
+        }
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    bool headless = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--headless") == 0) {
+            headless = true;
+        }
+    }
+
+    bsios::SimulatorHAL hal;
+    constexpr uint32_t kWidth = 393;
+    constexpr uint32_t kHeight = 852;
+    bsios::TouchCompositor compositor(kWidth, kHeight, 3.0f, hal);
+    register_default_apps(compositor);
+
+    if (headless) {
+        compositor.unlock_device();
+        compositor.launch_app("com.brianssoftware.safari");
+        compositor.go_home();
+        std::printf("[bsios_sim] Headless smoke test passed (%zu apps registered, overlay=%d)\n",
+                    compositor.apps().size(), static_cast<int>(compositor.active_overlay()));
+        return 0;
+    }
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    SDL_Window* window = SDL_CreateWindow(
+        "BriansSoftwareIOS Simulator (AGPL-3.0)",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        static_cast<int>(kWidth), static_cast<int>(kHeight),
+        SDL_WINDOW_ALLOW_HIGHDPI);
+
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_ACCELERATED);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::StyleColorsDark();
+    ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDLRenderer2_Init(renderer);
+
+    bool running = true;
+    while (running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL2_ProcessEvent(&event);
+            if (event.type == SDL_QUIT) {
+                running = false;
+            } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
+                compositor.dispatch_touch({0, static_cast<float>(event.button.x), static_cast<float>(event.button.y), 1.0f, bsios::TouchPoint::Phase::Began});
+            } else if (event.type == SDL_MOUSEMOTION && (event.motion.state & SDL_BUTTON_LMASK)) {
+                compositor.dispatch_touch({0, static_cast<float>(event.motion.x), static_cast<float>(event.motion.y), 1.0f, bsios::TouchPoint::Phase::Moved});
+            } else if (event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {
+                compositor.dispatch_touch({0, static_cast<float>(event.button.x), static_cast<float>(event.button.y), 0.0f, bsios::TouchPoint::Phase::Ended});
+            }
+        }
+
+        compositor.tick(1.0 / 60.0);
+
+        ImGui_ImplSDLRenderer2_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        ImGui::NewFrame();
+
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(static_cast<float>(kWidth), static_cast<float>(kHeight)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::Begin("##DeviceScreen", nullptr,
+            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+            ImGuiWindowFlags_NoSavedSettings);
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilledMultiColor(
+            ImVec2(0, 0), ImVec2(static_cast<float>(kWidth), static_cast<float>(kHeight)),
+            IM_COL32(28, 56, 118, 255), IM_COL32(72, 42, 134, 255),
+            IM_COL32(18, 92, 148, 255), IM_COL32(14, 28, 68, 255));
+
+        render_status_bar(compositor, static_cast<float>(kWidth));
+
+        ImGui::SetCursorPos(ImVec2(kWidth - 95.0f, 34.0f));
+        if (compositor.active_overlay() != bsios::SystemOverlay::LockScreen) {
+            if (ImGui::SmallButton("Control Ctr")) {
+                compositor.toggle_control_center();
+            }
+        }
+
+        switch (compositor.active_overlay()) {
+            case bsios::SystemOverlay::LockScreen:
+                render_lock_screen(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                break;
+            case bsios::SystemOverlay::HomeScreen:
+                render_home_screen(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                break;
+            case bsios::SystemOverlay::None:
+                render_active_app(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                break;
+            case bsios::SystemOverlay::ControlCenter:
+                render_control_center(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                break;
+            default:
+                render_home_screen(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                break;
+        }
+
+        render_home_indicator(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+
+        ImGui::Render();
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
+        SDL_RenderPresent(renderer);
+    }
+
+    ImGui_ImplSDLRenderer2_Shutdown();
+    ImGui_ImplSDL2_Shutdown();
+    ImGui::DestroyContext();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
