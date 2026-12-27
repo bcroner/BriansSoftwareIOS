@@ -3,6 +3,7 @@
 #include "imgui.h"
 #include <array>
 #include <cstdio>
+#include <iterator>
 
 namespace bsios_apps {
 
@@ -10,7 +11,7 @@ SafariCleanApp::SafariCleanApp(std::filesystem::path container_dir)
     : prefs_(std::move(container_dir) / "Library" / "Preferences" / "safari_prefs.json") {
     std::string default_url = std::string("https://github.com") + "/bcroner/BriansSoftwareIOS";
     std::string last = prefs_.get_string("last_url", default_url);
-    std::snprintf(url_buf_, sizeof(url_buf), "%s", last.c_str());
+    std::snprintf(url_buf_, std::size(url_buf_), "%s", last.c_str());
 
     bookmarks_.push_back(default_url);
     bookmarks_.push_back(std::string("https://gnu.org") + "/licenses/agpl-3.0.txt");
@@ -57,7 +58,7 @@ void SafariCleanApp::render(float width, float height) {
 
     ImGui::SetCursorPos(ImVec2(12.0f, 84.0f));
     ImGui::PushItemWidth(width - 84.0f);
-    bool enter = ImGui::InputText("##UrlBar", url_buf_, sizeof(url_buf_), ImGuiInputTextFlags_EnterReturnsTrue);
+    bool enter = ImGui::InputText("##UrlBar", url_buf_, std::size(url_buf_), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::PopItemWidth();
     ImGui::SameLine();
     if (ImGui::Button("Go", ImVec2(54.0f, 0.0f)) || enter) {
@@ -68,7 +69,7 @@ void SafariCleanApp::render(float width, float height) {
     for (size_t i = 0; i < bookmarks_.size() && i < 3; ++i) {
         ImGui::PushID(static_cast<int>(i));
         if (ImGui::SmallButton(bookmarks_[i].c_str())) {
-            std::snprintf(url_buf_, sizeof(url_buf), "%s", bookmarks_[i].c_str());
+            std::snprintf(url_buf_, std::size(url_buf_), "%s", bookmarks_[i].c_str());
             navigate(url_buf_);
         }
         ImGui::PopID();

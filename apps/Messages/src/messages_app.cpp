@@ -2,6 +2,7 @@
 #include "bsios_apps/messages_app.hpp"
 #include "imgui.h"
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace bsios_apps {
@@ -53,7 +54,7 @@ void MessagesApp::render(float width, float height) {
     ImGui::TextColored(ImVec4(0.19f, 0.82f, 0.35f, 1.0f), "Messages");
     ImGui::SameLine();
     ImGui::PushItemWidth(width - 110.0f);
-    ImGui::InputText("##Recipient", recipient_buf, sizeof(recipient_buf));
+    ImGui::InputText("##Recipient", recipient_buf_, std::size(recipient_buf_));
     ImGui::PopItemWidth();
     ImGui::Separator();
 
@@ -73,7 +74,7 @@ void MessagesApp::render(float width, float height) {
 
     ImGui::SetCursorPos(ImVec2(12.0f, height - 72.0f));
     ImGui::PushItemWidth(width - 96.0f);
-    bool submit = ImGui::InputText("##MsgInput", compose_buf_, sizeof(compose_buf_), ImGuiInputTextFlags_EnterReturnsTrue);
+    bool submit = ImGui::InputText("##MsgInput", compose_buf_, std::size(compose_buf_), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::PopItemWidth();
     ImGui::SameLine();
     if (ImGui::Button("Send", ImVec2(66.0f, 0.0f)) || submit) {

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace bsios_apps {
@@ -50,7 +51,7 @@ void NotesApp::render(float width, float height) {
     ImGui::SameLine(width - 96.0f);
     if (ImGui::SmallButton("+ New Note")) {
         selected_index_ = -1;
-        std::snprintf(title_buf_, sizeof(title_buf), "Note_%zu.txt", note_files_.size() + 1);
+        std::snprintf(title_buf_, std::size(title_buf_), "Note_%zu.txt", note_files_.size() + 1);
         body_buf_[0] = '\0';
     }
     ImGui::Separator();
@@ -61,19 +62,19 @@ void NotesApp::render(float width, float height) {
         bool is_sel = (i == selected_index_);
         if (ImGui::Selectable(note_files_[i].c_str(), is_sel)) {
             selected_index_ = i;
-            std::snprintf(title_buf_, sizeof(title_buf), "%s", note_files_[i].c_str());
+            std::snprintf(title_buf_, std::size(title_buf_), "%s", note_files_[i].c_str());
             std::ifstream ifs(docs_dir_ / note_files_[i]);
             std::stringstream ss;
             ss << ifs.rdbuf();
-            std::snprintf(body_buf_, sizeof(body_buf), "%s", ss.str().c_str());
+            std::snprintf(body_buf_, std::size(body_buf_), "%s", ss.str().c_str());
         }
     }
     ImGui::EndChild();
 
     ImGui::SetCursorPos(ImVec2(12.0f, 212.0f));
     ImGui::PushItemWidth(width - 24.0f);
-    ImGui::InputText("##NoteTitle", title_buf, sizeof(title_buf));
-    ImGui::InputTextMultiline("##NoteBody", body_buf, sizeof(body_buf), ImVec2(width - 24.0f, height - 315.0f));
+    ImGui::InputText("##NoteTitle", title_buf_, std::size(title_buf_));
+    ImGui::InputTextMultiline("##NoteBody", body_buf_, std::size(body_buf_), ImVec2(width - 24.0f, height - 315.0f));
     ImGui::PopItemWidth();
 
     ImGui::SetCursorPos(ImVec2(12.0f, height - 68.0f));
