@@ -40,7 +40,8 @@ enum class SystemOverlay {
     HomeScreen,
     AppSwitcher,
     ControlCenter,
-    NotificationCenter
+    NotificationCenter,
+    Spotlight
 };
 
 class TouchCompositor {
@@ -59,6 +60,7 @@ public:
     void open_app_switcher();
     void close_app_card(const std::string& bundle_id);
     void open_notification_center();
+    void open_spotlight();
     void post_notification(const std::string& source_bundle, const std::string& title, const std::string& body);
     void dismiss_notification(uint64_t id);
     void clear_all_notifications();

@@ -108,6 +108,15 @@ void TouchCompositor::open_notification_center() {
     }
 }
 
+void TouchCompositor::open_spotlight() {
+    if (overlay_ == SystemOverlay::Spotlight) {
+        overlay_ = active_bundle_id_.empty() ? SystemOverlay::HomeScreen : SystemOverlay::None;
+    } else if (overlay_ != SystemOverlay::LockScreen) {
+        overlay_ = SystemOverlay::Spotlight;
+        hal_.trigger_haptic(1);
+    }
+}
+
 void TouchCompositor::post_notification(const std::string& source_bundle, const std::string& title, const std::string& body) {
     notifications_.insert(notifications_.begin(), SystemNotification{next_notif_id_++, source_bundle, title, body, 4.5});
     if (notifications_.size() > 20) {
@@ -166,6 +175,8 @@ void TouchCompositor::dispatch_touch(const TouchPoint& point) {
                 } else {
                     go_home();
                 }
+            } else if (overlay_ == SystemOverlay::HomeScreen && dy > 95.0f && gesture_start_y_ >= 60.0f) {
+                open_spotlight();
             } else if (overlay_ == SystemOverlay::HomeScreen && std::abs(dx) > 70.0f && std::abs(dx) > std::abs(dy)) {
                 if (dx < 0.0f) {
                     next_page();

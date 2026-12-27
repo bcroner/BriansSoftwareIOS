@@ -20,7 +20,9 @@
 #include "imgui_impl_sdlrenderer2.h"
 #include <SDL.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -29,6 +31,13 @@
 #include <string>
 
 namespace {
+
+std::string to_lower_copy(const std::string& s) {
+    std::string out = s;
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
 
 const bsios::AppIcon* find_app_meta(const bsios::TouchCompositor& comp, const std::string& bundle_id) {
     for (const auto& app : comp.apps()) {
@@ -149,7 +158,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 1.1.0 • Multi-Page & Audio";
+    const char* sub = "BriansSoftwareIOS 1.2.0 • Spotlight & SDL2 Synth";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -233,6 +242,63 @@ void render_home_screen(bsios::TouchCompositor& comp, foundationclean::PortBus& 
         }
         ImGui::PopID();
     }
+}
+
+void render_spotlight(bsios::TouchCompositor& comp, const std::filesystem::path& sandbox_root, float width, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 win_pos = ImGui::GetWindowPos();
+    dl->AddRectFilled(win_pos, ImVec2(win_pos.x + width, win_pos.y + height), IM_COL32(12, 16, 26, 242));
+
+    static std::array<char, 128> query_buf{};
+    ImGui::SetCursorPos(ImVec2(16.0f, 64.0f));
+    ImGui::PushItemWidth(width - 96.0f);
+    ImGui::InputTextWithHint("##SpotlightQuery", "Search apps, plugins & notes...", query_buf.data(), query_buf.size());
+    ImGui::PopItemWidth();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(64.0f, 0.0f))) {
+        query_buf[0] = '\0';
+        comp.open_spotlight();
+        return;
+    }
+
+    std::string q = to_lower_copy(query_buf.data());
+    ImGui::SetCursorPos(ImVec2(16.0f, 102.0f));
+    ImGui::BeginChild("##SpotlightResults", ImVec2(width - 32.0f, height - 144.0f), true);
+
+    ImGui::TextDisabled("APPLICATIONS");
+    for (const auto& app : comp.apps()) {
+        std::string name_l = to_lower_copy(app.display_name);
+        std::string bid_l = to_lower_copy(app.bundle_id);
+        if (!q.empty() && name_l.find(q) == std::string::npos && bid_l.find(q) == std::string::npos) {
+            continue;
+        }
+        ImGui::PushID(app.bundle_id.c_str());
+        if (ImGui::Selectable(app.display_name.c_str(), false)) {
+            query_buf[0] = '\0';
+            comp.launch_app(app.bundle_id);
+        }
+        ImGui::SameLine(width - 140.0f);
+        ImGui::TextDisabled("Page %u", app.grid_page + 1);
+        ImGui::PopID();
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("SANDBOXED NOTES");
+    std::filesystem::path notes_dir = sandbox_root / "com.brianssoftware.notes" / "Documents";
+    std::error_code ec;
+    if (std::filesystem::exists(notes_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(notes_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fname = entry.path().filename().string();
+            if (!q.empty() && to_lower_copy(fname).find(q) == std::string::npos) continue;
+            if (ImGui::Selectable(fname.c_str(), false)) {
+                query_buf[0] = '\0';
+                comp.launch_app("com.brianssoftware.notes");
+            }
+        }
+    }
+
+    ImGui::EndChild();
 }
 
 void render_app_switcher(bsios::TouchCompositor& comp, float width, float height) {
@@ -542,17 +608,17 @@ int main(int argc, char** argv) {
     bsios_apps::PhotosApp photos_app(photos_container);
     bsios_apps::MapsApp maps_app(bundle_loader.container_for("com.brianssoftware.maps"));
     bsios_apps::HealthApp health_app(bundle_loader.container_for("com.brianssoftware.health"), hal);
-    bsios_apps::MusicApp music_app(hal, ipc_bus);
+    bsios_apps::MusicApp music_app(hal, ipc_bus, !headless);
     bsios_apps::CalendarApp calendar_app(bundle_loader.container_for("com.brianssoftware.calendar"));
 
     if (headless) {
         compositor.unlock_device();
-        compositor.next_page();
+        compositor.open_spotlight();
+        compositor.launch_app("com.brianssoftware.music");
         music_app.play_pause();
-        compositor.launch_app("com.brianssoftware.weatherclean");
         compositor.go_home();
-        std::printf("[bsios_sim v1.1.0] Headless smoke test passed (pages=%u, plugins=%zu, playing=%d)\n",
-                    compositor.total_pages(), plugin_loader.loaded_apps().size(), music_app.is_playing() ? 1 : 0);
+        std::printf("[bsios_sim v1.2.0] Headless smoke test passed (apps=%zu, plugins=%zu, synth_playing=%d)\n",
+                    compositor.apps().size(), plugin_loader.loaded_apps().size(), music_app.is_playing() ? 1 : 0);
         return 0;
     }
 
@@ -562,7 +628,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v1.1.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v1.2.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -635,6 +701,10 @@ int main(int argc, char** argv) {
             if (ImGui::SmallButton("Switcher")) {
                 compositor.open_app_switcher();
             }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Search")) {
+                compositor.open_spotlight();
+            }
             ImGui::SetCursorPos(ImVec2(kWidth - 95.0f, 34.0f));
             if (ImGui::SmallButton("Control Ctr")) {
                 compositor.toggle_control_center();
@@ -659,6 +729,9 @@ int main(int argc, char** argv) {
                 break;
             case bsios::SystemOverlay::NotificationCenter:
                 render_notification_center(compositor, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                break;
+            case bsios::SystemOverlay::Spotlight:
+                render_spotlight(compositor, sandbox_root, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
         }
 
