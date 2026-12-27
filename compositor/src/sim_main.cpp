@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bsios/hal.hpp"
 #include "bsios/shell.hpp"
+#include "bsios_apps/activity_monitor_app.hpp"
 #include "bsios_apps/calendar_app.hpp"
 #include "bsios_apps/camera_app.hpp"
+#include "bsios_apps/clock_app.hpp"
 #include "bsios_apps/files_app.hpp"
 #include "bsios_apps/health_app.hpp"
 #include "bsios_apps/maps_app.hpp"
@@ -85,6 +87,8 @@ void register_default_apps(
 
     comp.register_app({"com.brianssoftware.music", "Music", 0xFFFF2D55, 1, 0, 0, false});
     comp.register_app({"com.brianssoftware.calendar", "Calendar", 0xFFFF3B30, 1, 0, 1, false});
+    comp.register_app({"com.brianssoftware.clock", "Clock", 0xFFFF9500, 1, 0, 2, false});
+    comp.register_app({"com.brianssoftware.activity", "Activity", 0xFF30D158, 1, 0, 3, false});
 
     for (const auto& app : comp.apps()) {
         loader.container_for(app.bundle_id);
@@ -158,7 +162,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 1.2.0 • Spotlight & SDL2 Synth";
+    const char* sub = "BriansSoftwareIOS 1.3.0 • Clock & Activity Monitor";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -414,6 +418,8 @@ void render_active_app(
     bsios_apps::HealthApp& health_app,
     bsios_apps::MusicApp& music_app,
     bsios_apps::CalendarApp& calendar_app,
+    bsios_apps::ClockApp& clock_app,
+    bsios_apps::ActivityMonitorApp& activity_app,
     foundationclean::SandboxedBundleLoader& loader,
     foundationclean::DynamicBsAppLoader& plugin_loader,
     foundationclean::UserDefaultsClean& defaults,
@@ -438,6 +444,8 @@ void render_active_app(
     if (bid == "com.brianssoftware.health") { health_app.render(width, height); return; }
     if (bid == "com.brianssoftware.music") { music_app.render(width, height); return; }
     if (bid == "com.brianssoftware.calendar") { calendar_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.clock") { clock_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.activity") { activity_app.render(width, height); return; }
 
     if (auto* plugin = plugin_loader.find_by_bundle_id(bid)) {
         const auto* desc = plugin->descriptor();
@@ -610,15 +618,16 @@ int main(int argc, char** argv) {
     bsios_apps::HealthApp health_app(bundle_loader.container_for("com.brianssoftware.health"), hal);
     bsios_apps::MusicApp music_app(hal, ipc_bus, !headless);
     bsios_apps::CalendarApp calendar_app(bundle_loader.container_for("com.brianssoftware.calendar"));
+    bsios_apps::ClockApp clock_app(hal, ipc_bus);
+    bsios_apps::ActivityMonitorApp activity_app(hal, compositor, plugin_loader, sandbox_root);
 
     if (headless) {
+        clock_app.start_timer(15.0);
         compositor.unlock_device();
-        compositor.open_spotlight();
-        compositor.launch_app("com.brianssoftware.music");
-        music_app.play_pause();
+        compositor.launch_app("com.brianssoftware.activity");
         compositor.go_home();
-        std::printf("[bsios_sim v1.2.0] Headless smoke test passed (apps=%zu, plugins=%zu, synth_playing=%d)\n",
-                    compositor.apps().size(), plugin_loader.loaded_apps().size(), music_app.is_playing() ? 1 : 0);
+        std::printf("[bsios_sim v1.3.0] Headless smoke test passed (total_apps=%zu, plugins=%zu, timer=%.0fs)\n",
+                    compositor.apps().size(), plugin_loader.loaded_apps().size(), clock_app.timer_remaining());
         return 0;
     }
 
@@ -628,7 +637,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v1.2.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v1.3.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -666,6 +675,8 @@ int main(int argc, char** argv) {
                 compositor.post_notification("com.brianssoftware.photos", "Camera Capture", "Saved " + text);
             } else if (msg->topic == "music.now_playing") {
                 compositor.post_notification("com.brianssoftware.music", "Now Playing", text);
+            } else if (msg->topic == "clock.timer_done") {
+                compositor.post_notification("com.brianssoftware.clock", "Clock Timer", text);
             }
         }
 
@@ -719,7 +730,7 @@ int main(int argc, char** argv) {
                 render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, camera_app, photos_app, maps_app, health_app, music_app, calendar_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, camera_app, photos_app, maps_app, health_app, music_app, calendar_app, clock_app, activity_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
