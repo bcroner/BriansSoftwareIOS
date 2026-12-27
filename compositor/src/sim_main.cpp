@@ -3,6 +3,7 @@
 #include "bsios/shell.hpp"
 #include "bsios_apps/camera_app.hpp"
 #include "bsios_apps/files_app.hpp"
+#include "bsios_apps/health_app.hpp"
 #include "bsios_apps/maps_app.hpp"
 #include "bsios_apps/messages_app.hpp"
 #include "bsios_apps/notes_app.hpp"
@@ -143,7 +144,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareIOS 0.8 • Camera, Photos & Maps";
+    const char* sub = "BriansSoftwareIOS 1.0.0 • Clean-Room AGPL-3.0";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -322,6 +323,7 @@ void render_active_app(
     bsios_apps::CameraApp& camera_app,
     bsios_apps::PhotosApp& photos_app,
     bsios_apps::MapsApp& maps_app,
+    bsios_apps::HealthApp& health_app,
     foundationclean::SandboxedBundleLoader& loader,
     foundationclean::DynamicBsAppLoader& plugin_loader,
     foundationclean::UserDefaultsClean& defaults,
@@ -343,6 +345,7 @@ void render_active_app(
     if (bid == "com.brianssoftware.camera") { camera_app.render(width, height); return; }
     if (bid == "com.brianssoftware.photos") { photos_app.render(width, height); return; }
     if (bid == "com.brianssoftware.maps") { maps_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.health") { health_app.render(width, height); return; }
 
     if (auto* plugin = plugin_loader.find_by_bundle_id(bid)) {
         const auto* desc = plugin->descriptor();
@@ -512,16 +515,15 @@ int main(int argc, char** argv) {
     bsios_apps::CameraApp camera_app(photos_container, ipc_bus);
     bsios_apps::PhotosApp photos_app(photos_container);
     bsios_apps::MapsApp maps_app(bundle_loader.container_for("com.brianssoftware.maps"));
+    bsios_apps::HealthApp health_app(bundle_loader.container_for("com.brianssoftware.health"), hal);
 
     if (headless) {
-        camera_app.capture_snapshot();
-        photos_app.refresh_library();
-        std::string osm = maps_app.tile_url();
+        health_app.log_steps(100);
         compositor.unlock_device();
-        compositor.launch_app("com.brianssoftware.photos");
+        compositor.launch_app("com.brianssoftware.health");
         compositor.go_home();
-        std::printf("[bsios_sim v0.8.0] Headless smoke test passed (photos=%zu, osm_tile=%s)\n",
-                    photos_app.photo_count(), osm.c_str());
+        std::printf("[bsios_sim v1.0.0] Headless smoke test passed (apps=%zu, plugins=%zu, steps=%d)\n",
+                    compositor.apps().size(), plugin_loader.loaded_apps().size(), health_app.steps());
         return 0;
     }
 
@@ -531,7 +533,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareIOS Simulator v0.8.0 (AGPL-3.0)",
+        "BriansSoftwareIOS Simulator v1.0.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -616,7 +618,7 @@ int main(int argc, char** argv) {
                 render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, camera_app, photos_app, maps_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, camera_app, photos_app, maps_app, health_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
