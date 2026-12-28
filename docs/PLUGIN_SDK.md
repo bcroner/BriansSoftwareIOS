@@ -1,6 +1,6 @@
 # .bsapp Dynamic Plugin SDK (v1.0.0)
 
-Third-party applications in **BriansSoftwareIOS** are packaged as `.bsapp` directories containing a shared library (`.dylib` on macOS, `.so` on Linux/ARM64) exporting the C symbol `bsios_plugin_entry`.
+Third-party applications in **BriansSoftwareiOS** are packaged as `.bsapp` directories containing a shared library (`.dylib` on macOS, `.so` on Linux/ARM64) exporting the C symbol `bsios_plugin_entry`.
 
 ## Scaffold a New App
 Run the template generator with `c`, `cpp`, `rust`, or `swift`:

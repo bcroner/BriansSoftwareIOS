@@ -13,7 +13,7 @@ CalendarApp::CalendarApp(std::filesystem::path container_dir)
     std::snprintf(date_buf_.data(), date_buf_.size(), "2026-12-27");
     load_events();
     if (events_.empty()) {
-        add_event("2026-12-27", "BriansSoftwareIOS v1.1.0 Release");
+        add_event("2026-12-27", "BriansSoftwareiOS v1.1.0 Release");
     }
 }
 

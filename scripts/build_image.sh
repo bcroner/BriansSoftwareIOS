@@ -12,10 +12,10 @@ mkdir -p "${STAGE_DIR}"/{bin,sbin,etc,proc,sys,dev,tmp,var/mobile/sandbox_root,A
 
 cp "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/etc/LICENSE.AGPL-3.0"
 cat << 'ISSUE' > "${STAGE_DIR}/etc/os-release"
-NAME="BriansSoftwareIOS"
+NAME="BriansSoftwareiOS"
 VERSION="0.9.0"
 ID=bsios
-PRETTY_NAME="BriansSoftwareIOS 0.9.0 (ARM64 Clean-Room)"
+PRETTY_NAME="BriansSoftwareiOS 0.9.0 (ARM64 Clean-Room)"
 HOME_URL="https://github.com"
 ISSUE
 
@@ -51,7 +51,7 @@ else
     echo "[build_image] No ARM64 cross-compiler detected; packaging rootfs skeleton + source manifest."
     cat << 'STUB' > "${STAGE_DIR}/sbin/init"
 #!/bin/sh
-echo "BriansSoftwareIOS v0.9.0 ARM64 RootFS Skeleton Ready"
+echo "BriansSoftwareiOS v0.9.0 ARM64 RootFS Skeleton Ready"
 exec /bin/sh
 STUB
     chmod +x "${STAGE_DIR}/sbin/init"

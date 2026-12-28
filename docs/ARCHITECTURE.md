@@ -1,6 +1,6 @@
-# BriansSoftwareIOS v1.0.0 Architecture
+# BriansSoftwareiOS v1.0.0 Architecture
 
-**BriansSoftwareIOS** is a clean-room mobile operating system and touch desktop environment licensed under **GNU AGPL-3.0-or-later**.
+**BriansSoftwareiOS** is a clean-room mobile operating system and touch desktop environment licensed under **GNU AGPL-3.0-or-later**.
 
 ## 1. Kernel & Hardware Abstraction Layer (`kernel/`)
 - `bsios::HardwareHAL` defines a uniform interface for battery telemetry, display brightness, audio volume, wireless toggles, haptics, and monotonic uptime.

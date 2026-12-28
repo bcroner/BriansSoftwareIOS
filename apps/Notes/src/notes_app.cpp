@@ -16,7 +16,7 @@ NotesApp::NotesApp(std::filesystem::path container_dir)
     std::filesystem::create_directories(docs_dir_, ec);
     refresh_notes();
     if (note_files_.empty()) {
-        create_note("Welcome.txt", "Welcome to BriansSoftwareIOS Notes!\nStored inside your sandboxed Documents container.");
+        create_note("Welcome.txt", "Welcome to BriansSoftwareiOS Notes!\nStored inside your sandboxed Documents container.");
     }
 }
 

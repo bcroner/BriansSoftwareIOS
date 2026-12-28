@@ -44,7 +44,7 @@ void MessagesApp::save_history() const {
 void MessagesApp::send_message(const std::string& recipient, const std::string& text) {
     if (text.empty()) return;
     thread_.push_back({"Me", text, true});
-    thread_.push_back({recipient, "Delivered via BriansSoftwareIOS PortBus.", false});
+    thread_.push_back({recipient, "Delivered via BriansSoftwareiOS PortBus.", false});
     save_history();
     ipc_bus_.send_text("com.brianssoftware.messages", "com.brianssoftware.kernel.ipc", "message.sent", text);
 }

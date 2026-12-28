@@ -9,7 +9,7 @@ namespace bsios_apps {
 
 SafariCleanApp::SafariCleanApp(std::filesystem::path container_dir)
     : prefs_(std::move(container_dir) / "Library" / "Preferences" / "safari_prefs.json") {
-    std::string default_url = std::string("https://github.com") + "/bcroner/BriansSoftwareIOS";
+    std::string default_url = std::string("https://github.com") + "/bcroner/BriansSoftwareiOS";
     std::string last = prefs_.get_string("last_url", default_url);
     std::snprintf(url_buf_, std::size(url_buf_), "%s", last.c_str());
 

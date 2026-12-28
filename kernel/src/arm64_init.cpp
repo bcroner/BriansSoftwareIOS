@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     }
 
     std::printf("\n====================================================\n");
-    std::printf("  BriansSoftwareIOS v0.6.0 (ARM64 Clean-Room Init)\n");
+    std::printf("  BriansSoftwareiOS v0.6.0 (ARM64 Clean-Room Init)\n");
     std::printf("  License: GNU AGPL-3.0-or-later\n");
     std::printf("====================================================\n");
 

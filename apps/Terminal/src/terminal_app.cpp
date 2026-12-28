@@ -9,7 +9,7 @@ namespace bsios_apps {
 
 TerminalApp::TerminalApp() {
     cwd_ = std::filesystem::current_path().string();
-    scrollback_.push_back("BriansSoftwareIOS Clean-Room Shell v0.2.0 (AGPL-3.0)");
+    scrollback_.push_back("BriansSoftwareiOS Clean-Room Shell v0.2.0 (AGPL-3.0)");
     scrollback_.push_back("Type 'help', 'uname -a', 'ls', or 'pwd'.");
 }
 

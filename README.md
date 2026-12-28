@@ -1,4 +1,4 @@
-# BriansSoftwareIOS (`bcroner/BriansSoftwareIOS`)
+# BriansSoftwareiOS (`bcroner/BriansSoftwareiOS`)
 
 A clean-room, open-source mobile operating system and touch desktop environment built from scratch and licensed under **GNU AGPL-3.0-or-later**.
 
