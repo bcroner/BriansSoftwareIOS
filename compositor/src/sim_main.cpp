@@ -14,6 +14,7 @@
 #include "bsios_apps/photos_app.hpp"
 #include "bsios_apps/safariclean_app.hpp"
 #include "bsios_apps/terminal_app.hpp"
+#include "bsios_apps/voice_memos_app.hpp"
 #include "foundationclean/foundationclean.hpp"
 #include "foundationclean/plugin_loader.hpp"
 
@@ -41,6 +42,35 @@ std::string to_lower_copy(const std::string& s) {
     return out;
 }
 
+bool create_sandbox_backup(const std::filesystem::path& sandbox_root, const std::filesystem::path& backups_dir, std::string& out_name) {
+    std::error_code ec;
+    std::filesystem::create_directories(backups_dir, ec);
+    char stamp[64];
+    std::time_t now = std::time(nullptr);
+    std::snprintf(stamp, sizeof(stamp), "bsios_backup_%lld", static_cast<long long>(now));
+    std::filesystem::path dest = backups_dir / stamp;
+    std::filesystem::copy(sandbox_root, dest, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) return false;
+    out_name = stamp;
+    return true;
+}
+
+bool restore_latest_backup(const std::filesystem::path& sandbox_root, const std::filesystem::path& backups_dir, std::string& out_name) {
+    std::error_code ec;
+    if (!std::filesystem::exists(backups_dir, ec)) return false;
+    std::filesystem::path latest;
+    for (const auto& entry : std::filesystem::directory_iterator(backups_dir, ec)) {
+        if (entry.is_directory(ec) && entry.path() > latest) {
+            latest = entry.path();
+        }
+    }
+    if (latest.empty()) return false;
+    std::filesystem::copy(latest, sandbox_root, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) return false;
+    out_name = latest.filename().string();
+    return true;
+}
+
 const bsios::AppIcon* find_app_meta(const bsios::TouchCompositor& comp, const std::string& bundle_id) {
     for (const auto& app : comp.apps()) {
         if (app.bundle_id == bundle_id) return &app;
@@ -54,7 +84,7 @@ size_t sync_dynamic_plugins(
     const std::filesystem::path& apps_dir) {
     size_t added = plugin_loader.scan_and_load(apps_dir);
     uint8_t row = 1;
-    uint8_t col = 0;
+    uint8_t col = 1;
     for (const auto& p : plugin_loader.loaded_apps()) {
         const auto* d = p->descriptor();
         if (!d || find_app_meta(comp, d->bundle_id) != nullptr) continue;
@@ -89,6 +119,7 @@ void register_default_apps(
     comp.register_app({"com.brianssoftware.calendar", "Calendar", 0xFFFF3B30, 1, 0, 1, false});
     comp.register_app({"com.brianssoftware.clock", "Clock", 0xFFFF9500, 1, 0, 2, false});
     comp.register_app({"com.brianssoftware.activity", "Activity", 0xFF30D158, 1, 0, 3, false});
+    comp.register_app({"com.brianssoftware.voicememos", "Voice Memos", 0xFFFF3B30, 1, 1, 0, false});
 
     for (const auto& app : comp.apps()) {
         loader.container_for(app.bundle_id);
@@ -162,7 +193,7 @@ void render_lock_screen(bsios::TouchCompositor& comp, float width, float height)
     ImGui::Text("%s", big_time);
     ImGui::SetWindowFontScale(1.0f);
 
-    const char* sub = "BriansSoftwareiOS 1.3.0 • Clock & Activity Monitor";
+    const char* sub = "BriansSoftwareiOS 1.4.0 • Voice Memos & Backups";
     ImVec2 sub_sz = ImGui::CalcTextSize(sub);
     ImGui::SetCursorPos(ImVec2((width - sub_sz.x) * 0.5f, 175.0f));
     ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 0.9f), "%s", sub);
@@ -420,9 +451,11 @@ void render_active_app(
     bsios_apps::CalendarApp& calendar_app,
     bsios_apps::ClockApp& clock_app,
     bsios_apps::ActivityMonitorApp& activity_app,
+    bsios_apps::VoiceMemosApp& memos_app,
     foundationclean::SandboxedBundleLoader& loader,
     foundationclean::DynamicBsAppLoader& plugin_loader,
     foundationclean::UserDefaultsClean& defaults,
+    const std::filesystem::path& sandbox_root,
     float width,
     float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -446,6 +479,7 @@ void render_active_app(
     if (bid == "com.brianssoftware.calendar") { calendar_app.render(width, height); return; }
     if (bid == "com.brianssoftware.clock") { clock_app.render(width, height); return; }
     if (bid == "com.brianssoftware.activity") { activity_app.render(width, height); return; }
+    if (bid == "com.brianssoftware.voicememos") { memos_app.render(width, height); return; }
 
     if (auto* plugin = plugin_loader.find_by_bundle_id(bid)) {
         const auto* desc = plugin->descriptor();
@@ -503,8 +537,24 @@ void render_active_app(
             defaults.set_double("volume", tel.volume);
             defaults.save();
         }
-        ImGui::TextDisabled("Persisted via UserDefaultsClean JSON");
-        if (ImGui::Button("Lock Screen")) {
+        ImGui::Separator();
+        ImGui::Text("Sandbox Backup & Restore");
+        std::filesystem::path backups_dir = std::filesystem::current_path() / "backups";
+        if (ImGui::Button("Backup Sandbox Now", ImVec2(170.0f, 32.0f))) {
+            std::string bname;
+            if (create_sandbox_backup(sandbox_root, backups_dir, bname)) {
+                comp.post_notification("com.brianssoftware.settings", "System Backup", "Saved " + bname);
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Restore Latest", ImVec2(150.0f, 32.0f))) {
+            std::string rname;
+            if (restore_latest_backup(sandbox_root, backups_dir, rname)) {
+                comp.post_notification("com.brianssoftware.settings", "System Restore", "Restored " + rname);
+            }
+        }
+        ImGui::Separator();
+        if (ImGui::Button("Lock Screen", ImVec2(width - 40.0f, 32.0f))) {
             comp.lock_device();
         }
     } else if (bid == "com.brianssoftware.phone") {
@@ -620,14 +670,18 @@ int main(int argc, char** argv) {
     bsios_apps::CalendarApp calendar_app(bundle_loader.container_for("com.brianssoftware.calendar"));
     bsios_apps::ClockApp clock_app(hal, ipc_bus);
     bsios_apps::ActivityMonitorApp activity_app(hal, compositor, plugin_loader, sandbox_root);
+    bsios_apps::VoiceMemosApp memos_app(bundle_loader.container_for("com.brianssoftware.voicememos"), hal, ipc_bus, !headless);
 
     if (headless) {
-        clock_app.start_timer(15.0);
+        memos_app.start_recording();
+        memos_app.stop_recording();
+        std::string bname;
+        create_sandbox_backup(sandbox_root, std::filesystem::current_path() / "backups", bname);
         compositor.unlock_device();
-        compositor.launch_app("com.brianssoftware.activity");
+        compositor.launch_app("com.brianssoftware.voicememos");
         compositor.go_home();
-        std::printf("[bsios_sim v1.3.0] Headless smoke test passed (total_apps=%zu, plugins=%zu, timer=%.0fs)\n",
-                    compositor.apps().size(), plugin_loader.loaded_apps().size(), clock_app.timer_remaining());
+        std::printf("[bsios_sim v1.4.0] Headless smoke test passed (apps=%zu, plugins=%zu, memos=%zu)\n",
+                    compositor.apps().size(), plugin_loader.loaded_apps().size(), memos_app.memo_count());
         return 0;
     }
 
@@ -637,7 +691,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareiOS Simulator v1.3.0 (AGPL-3.0)",
+        "BriansSoftwareiOS Simulator v1.4.0 (AGPL-3.0)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(kWidth), static_cast<int>(kHeight),
         SDL_WINDOW_ALLOW_HIGHDPI);
@@ -677,6 +731,8 @@ int main(int argc, char** argv) {
                 compositor.post_notification("com.brianssoftware.music", "Now Playing", text);
             } else if (msg->topic == "clock.timer_done") {
                 compositor.post_notification("com.brianssoftware.clock", "Clock Timer", text);
+            } else if (msg->topic == "memo.saved") {
+                compositor.post_notification("com.brianssoftware.voicememos", "Voice Memos", "Saved " + text);
             }
         }
 
@@ -730,7 +786,7 @@ int main(int argc, char** argv) {
                 render_home_screen(compositor, ipc_bus, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::None:
-                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, camera_app, photos_app, maps_app, health_app, music_app, calendar_app, clock_app, activity_app, bundle_loader, plugin_loader, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));
+                render_active_app(compositor, terminal_app, files_app, notes_app, messages_app, safari_app, camera_app, photos_app, maps_app, health_app, music_app, calendar_app, clock_app, activity_app, memos_app, bundle_loader, plugin_loader, defaults, sandbox_root, static_cast<float>(kWidth), static_cast<float>(kHeight));
                 break;
             case bsios::SystemOverlay::ControlCenter:
                 render_control_center(compositor, defaults, static_cast<float>(kWidth), static_cast<float>(kHeight));

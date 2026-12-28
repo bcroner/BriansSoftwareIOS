@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
-project(BriansSoftwareiOS VERSION 1.3.0 LANGUAGES C CXX)
+project(BriansSoftwareiOS VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -77,6 +77,7 @@ if(BSIOS_BUILD_SIMULATOR)
         apps/Calendar/src/calendar_app.cpp
         apps/Clock/src/clock_app.cpp
         apps/ActivityMonitor/src/activity_monitor_app.cpp
+        apps/VoiceMemos/src/voice_memos_app.cpp
     )
     target_include_directories(bsios_apps PUBLIC
         apps/Terminal/include
@@ -92,6 +93,7 @@ if(BSIOS_BUILD_SIMULATOR)
         apps/Calendar/include
         apps/Clock/include
         apps/ActivityMonitor/include
+        apps/VoiceMemos/include
     )
     target_link_libraries(bsios_apps PUBLIC bsios_uikitclean bsios_foundation bsios_hal bsios_compositor imgui)
 
