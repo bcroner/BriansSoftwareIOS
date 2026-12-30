@@ -20,6 +20,15 @@ else()
 endif()
 target_include_directories(bsios_hal PUBLIC kernel/include)
 
+add_library(bsios_net STATIC
+    deps/BriansSoftwareNet/src/bs_net.c
+    src/ios_net_bridge.cpp
+)
+target_include_directories(bsios_net PUBLIC
+    deps/BriansSoftwareNet/include
+    src
+)
+
 add_library(bsios_foundation STATIC
     frameworks/FoundationClean/src/foundationclean.cpp
     frameworks/FoundationClean/src/plugin_loader.cpp
@@ -36,7 +45,7 @@ target_include_directories(bsios_compositor PUBLIC compositor/include)
 target_link_libraries(bsios_compositor PUBLIC bsios_hal bsios_foundation)
 
 add_executable(bsios_init kernel/src/arm64_init.cpp)
-target_link_libraries(bsios_init PRIVATE bsios_compositor bsios_hal bsios_foundation)
+target_link_libraries(bsios_init PRIVATE bsios_compositor bsios_hal bsios_foundation bsios_net)
 
 if(BSIOS_BUILD_SIMULATOR)
     find_package(SDL2 REQUIRED)
@@ -95,7 +104,7 @@ if(BSIOS_BUILD_SIMULATOR)
         apps/ActivityMonitor/include
         apps/VoiceMemos/include
     )
-    target_link_libraries(bsios_apps PUBLIC bsios_uikitclean bsios_foundation bsios_hal bsios_compositor imgui)
+    target_link_libraries(bsios_apps PUBLIC bsios_uikitclean bsios_foundation bsios_hal bsios_compositor bsios_net imgui)
 
     add_library(calculator_plugin MODULE
         Applications/Calculator.bsapp/src/calculator_plugin.cpp
