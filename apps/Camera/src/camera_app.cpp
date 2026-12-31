@@ -1,89 +1,71 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bsios_apps/camera_app.hpp"
 #include "imgui.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 
 namespace bsios_apps {
 
 CameraApp::CameraApp(std::filesystem::path photos_container, foundationclean::PortBus& ipc_bus)
-    : photos_docs_(std::move(photos_container) / "Documents"), ipc_bus_(ipc_bus) {
-    std::error_code ec;
-    std::filesystem::create_directories(photos_docs_, ec);
+    : photos_docs_(std::move(photos_container) / "Documents"), ipc_bus_(ipc_bus) {}
+
+mediaclean::Image CameraApp::render_scene(int w, int h) const {
+    mediaclean::Image img;
+    img.resize(w, h);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            float u = static_cast<float>(x) / static_cast<float>(w), v = static_cast<float>(y) / static_cast<float>(h);
+            float c[3] = {0.2f + 0.7f * u, 0.3f + 0.6f * v, 0.5f + 0.4f * std::sin((u + v + phase_) * 6.28f)};
+            for (float& k : c) k = std::clamp(k * exposure_, 0.0f, 1.0f);
+            if (filter_mode_ == 1) c[0] = c[1] = c[2] = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
+            img.pixels[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
+                IM_COL32(static_cast<int>(c[0] * 255.0f), static_cast<int>(c[1] * 255.0f), static_cast<int>(c[2] * 255.0f), 255);
+        }
+    }
+    return img;
 }
 
 std::string CameraApp::capture_snapshot() {
-    ++capture_count_;
-    char filename[64];
-    std::snprintf(filename, sizeof(filename), "IMG_%04d.ppm", capture_count_);
-    std::filesystem::path out_path = photos_docs_ / filename;
-
-    constexpr int kW = 160;
-    constexpr int kH = 120;
-    std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
-    if (ofs.is_open()) {
-        ofs << "P6\n" << kW << " " << kH << "\n255\n";
-        for (int y = 0; y < kH; ++y) {
-            for (int x = 0; x < kW; ++x) {
-                float u = static_cast<float>(x) / kW;
-                float v = static_cast<float>(y) / kH;
-                float r = std::clamp((0.2f + 0.7f * u) * exposure_, 0.0f, 1.0f);
-                float g = std::clamp((0.3f + 0.6f * v) * exposure_, 0.0f, 1.0f);
-                float b = std::clamp((0.5f + 0.4f * std::sin((u + v + capture_count_ * 0.2f) * 6.28f)) * exposure_, 0.0f, 1.0f);
-                if (filter_mode_ == 1) {
-                    float lum = 0.299f * r + 0.587f * g + 0.114f * b;
-                    r = g = b = lum;
-                }
-                unsigned char rgb[3] = {
-                    static_cast<unsigned char>(r * 255.0f),
-                    static_cast<unsigned char>(g * 255.0f),
-                    static_cast<unsigned char>(b * 255.0f)
-                };
-                ofs.write(reinterpret_cast<const char*>(rgb), 3);
-            }
-        }
+    // Next free number on disk, so a restart never overwrites older photos.
+    char name[32];
+    std::error_code ec;
+    for (int n = 1;; ++n) {
+        std::snprintf(name, sizeof(name), "IMG_%04d", n);
+        if (!std::filesystem::exists(photos_docs_ / (std::string(name) + ".ppm"), ec) && !std::filesystem::exists(photos_docs_ / (std::string(name) + ".png"), ec)) break;
     }
-
-    last_saved_file_ = filename;
+    std::string filename = std::string(name) + ".png";
+    if (!foundationclean::write_file_atomic(photos_docs_ / filename, mediaclean::encode_png(render_scene(480, 640)))) {
+        status_ = "Could not save the photo.";
+        return "";
+    }
+    status_ = "Saved " + filename + " to Photos";
     ipc_bus_.send_text("com.brianssoftware.camera", "com.brianssoftware.kernel.ipc", "photo.captured", filename);
     return filename;
 }
 
 void CameraApp::render(float width, float height) {
-    ImGui::SetCursorPos(ImVec2(14.0f, 52.0f));
-    ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.25f, 1.0f), "Camera — Clean-Room Framebuffer ISP");
-    ImGui::Separator();
+    uikitclean::title_bar("Camera", 0xFFFFD60A);
+    viewfinder_.set(render_scene(90, 120));
+    ImVec2 win = ImGui::GetWindowPos();
+    float vh = height - (uikitclean::kContentY + 190.0f);
+    viewfinder_.draw_fit(win.x + 14.0f, win.y + uikitclean::kContentY, width - 28.0f, vh);
 
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 win_pos = ImGui::GetWindowPos();
-    float vx = win_pos.x + 16.0f;
-    float vy = win_pos.y + 88.0f;
-    float vw = width - 32.0f;
-    float vh = height - 270.0f;
-
-    ImU32 c1 = (filter_mode_ == 1) ? IM_COL32(70, 70, 75, 255) : IM_COL32(36, 98, 178, 255);
-    ImU32 c2 = (filter_mode_ == 1) ? IM_COL32(140, 140, 145, 255) : IM_COL32(196, 94, 62, 255);
-    dl->AddRectFilledMultiColor(ImVec2(vx, vy), ImVec2(vx + vw, vy + vh), c1, c2, c2, c1);
-    dl->AddRect(ImVec2(vx + vw * 0.35f, vy + vh * 0.35f), ImVec2(vx + vw * 0.65f, vy + vh * 0.65f), IM_COL32(255, 215, 0, 220), 4.0f, 0, 2.0f);
-
-    ImGui::SetCursorPos(ImVec2(16.0f, height - 170.0f));
-    ImGui::SliderFloat("Exposure", &exposure_, 0.4f, 1.8f);
-    ImGui::SetCursorPos(ImVec2(16.0f, height - 138.0f));
-    ImGui::RadioButton("Vivid Color", &filter_mode_, 0);
+    float y = uikitclean::kContentY + vh + 8.0f;
+    ImGui::SetCursorPos(ImVec2(16.0f, y));
+    ImGui::TextDisabled("Test scene: this device has no camera driver.");
+    ImGui::SetCursorPos(ImVec2(16.0f, y + 24.0f));
+    ImGui::SetNextItemWidth(width - 110.0f);
+    ImGui::SliderFloat("Exposure", &exposure_, 0.4f, 1.8f, "%.2f");
+    ImGui::SetCursorPos(ImVec2(16.0f, y + 54.0f));
+    ImGui::RadioButton("Color", &filter_mode_, 0);
     ImGui::SameLine();
-    ImGui::RadioButton("Mono Noir", &filter_mode_, 1);
-
-    ImGui::SetCursorPos(ImVec2((width - 160.0f) * 0.5f, height - 96.0f));
-    if (ImGui::Button("Capture Frame", ImVec2(160.0f, 38.0f))) {
-        capture_snapshot();
-    }
-
-    if (!last_saved_file_.empty()) {
-        ImGui::SetCursorPos(ImVec2(16.0f, height - 52.0f));
-        ImGui::TextDisabled("Saved: %s", last_saved_file_.c_str());
-    }
+    ImGui::RadioButton("Mono", &filter_mode_, 1);
+    ImGui::SetCursorPos(ImVec2((width - 160.0f) * 0.5f, y + 84.0f));
+    if (ImGui::Button("Capture", ImVec2(160.0f, 40.0f))) capture_snapshot();
+    ImGui::SetCursorPos(ImVec2(16.0f, y + 130.0f));
+    ImGui::TextDisabled("%s", status_.c_str());
 }
 
 } // namespace bsios_apps

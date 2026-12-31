@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Builds the ARM64 image, boots it in QEMU and uses it. Called by the build and
+# release workflows.
+name: Device Image
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user qemu-system-arm e2fsprogs zstd binutils
+      - name: Build image
+        run: ./scripts/build_image.sh
+      - name: Screen tour under user-mode emulation
+        run: qemu-aarch64 dist/rootfs_arm64/sbin/init --dry-run
+      - name: Collect release files
+        run: |
+          mkdir release
+          cp dist/bsios-arm64-initramfs.cpio.gz release/
+          cd release && sha256sum bsios-arm64-initramfs.cpio.gz > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-image
+          path: release
+      - uses: actions/cache@v4
+        with:
+          path: dist/kernel-cache
+          key: kernel-${{ hashFiles('scripts/fetch_kernel.sh') }}
+      - name: Boot it in QEMU
+        run: |
+          ./scripts/fetch_kernel.sh
+          ./scripts/build_image.sh
+          python3 scripts/qemu_smoke.py qemu-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qemu-output
+          path: qemu-output

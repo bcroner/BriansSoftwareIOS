@@ -1,133 +1,70 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include "calculator_engine.hpp"
 #include "foundationclean/plugin_loader.hpp"
 #include "imgui.h"
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+
+#include <algorithm>
 
 namespace {
 
-double g_accumulator = 0.0;
-double g_current = 0.0;
-char g_pending_op = 0;
-bool g_reset_next = true;
+calculator::Engine g_engine;
 bool g_scientific = false;
 
-void apply_op() {
-    if (g_pending_op == '+') g_accumulator += g_current;
-    else if (g_pending_op == '-') g_accumulator -= g_current;
-    else if (g_pending_op == '*') g_accumulator *= g_current;
-    else if (g_pending_op == '/' && g_current != 0.0) g_accumulator /= g_current;
-    else g_accumulator = g_current;
-    g_current = g_accumulator;
-}
-
-void on_launch(const foundationclean::BsAppHostContext* /*ctx*/) {
-    g_accumulator = 0.0;
-    g_current = 0.0;
-    g_pending_op = 0;
-    g_reset_next = true;
-}
+void on_launch(const foundationclean::BsAppHostContext*) { g_engine = {}; }
+void on_terminate(const foundationclean::BsAppHostContext*) {}
 
 void on_render(const foundationclean::BsAppHostContext* ctx) {
     ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx->imgui_context));
+    const float w = ctx->viewport_width, h = ctx->viewport_height, gap = 8.0f, x0 = 14.0f;
 
-    ImGui::SetCursorPos(ImVec2(16.0f, 54.0f));
-    ImGui::TextColored(ImVec4(1.0f, 0.62f, 0.04f, 1.0f), "Calculator (.bsapp)");
-    ImGui::SameLine(ctx->viewport_width - 110.0f);
-    if (ImGui::SmallButton(g_scientific ? "Mode: Sci" : "Mode: Basic")) {
-        g_scientific = !g_scientific;
-    }
-    ImGui::Separator();
+    ImGui::SetCursorPos(ImVec2(w - 110.0f, 50.0f));
+    if (ImGui::Button(g_scientific ? "Basic" : "Scientific", ImVec2(96.0f, 0.0f))) g_scientific = !g_scientific;
 
-    char readout[64];
-    std::snprintf(readout, sizeof(readout), "%.8g", g_current);
-    ImGui::SetWindowFontScale(2.0f);
-    ImGui::SetCursorPos(ImVec2(20.0f, 88.0f));
-    ImGui::Text("%s", readout);
-    ImGui::SetWindowFontScale(1.0f);
+    static const char* const kSci[2][4] = {{"sin", "cos", "tan", "sqrt"}, {"x^2", "ln", "1/x", "pi"}};
+    static const char* const kKeys[5][4] = {{"C", "+/-", "%", "/"}, {"7", "8", "9", "*"}, {"4", "5", "6", "-"}, {"1", "2", "3", "+"}, {"0", "0", ".", "="}};
+    const float bw = (w - x0 * 2.0f - gap * 3.0f) / 4.0f;
+    const float bh = std::min(76.0f, (h - (g_scientific ? 330.0f : 230.0f) - gap * 5.0f) / 5.0f);
+    const float bottom = h - 44.0f;
+    float top = bottom - (bh + gap) * 5.0f;
 
-    float grid_top = 148.0f;
-    if (g_scientific) {
-        const char* sci_keys[2][4] = {
-            {"sin", "cos", "tan", "sqrt"},
-            {"x^2", "ln", "1/x", "pi"}
-        };
-        float sw = (ctx->viewport_width - 56.0f) / 4.0f;
-        for (int r = 0; r < 2; ++r) {
-            for (int c = 0; c < 4; ++c) {
-                ImGui::SetCursorPos(ImVec2(16.0f + c * (sw + 8.0f), grid_top + r * 38.0f));
-                const char* sk = sci_keys[r][c];
-                if (ImGui::Button(sk, ImVec2(sw, 32.0f))) {
-                    if (std::strcmp(sk, "sin") == 0) g_current = std::sin(g_current);
-                    else if (std::strcmp(sk, "cos") == 0) g_current = std::cos(g_current);
-                    else if (std::strcmp(sk, "tan") == 0) g_current = std::tan(g_current);
-                    else if (std::strcmp(sk, "sqrt") == 0 && g_current >= 0.0) g_current = std::sqrt(g_current);
-                    else if (std::strcmp(sk, "x^2") == 0) g_current = g_current * g_current;
-                    else if (std::strcmp(sk, "ln") == 0 && g_current > 0.0) g_current = std::log(g_current);
-                    else if (std::strcmp(sk, "1/x") == 0 && g_current != 0.0) g_current = 1.0 / g_current;
-                    else if (std::strcmp(sk, "pi") == 0) g_current = 3.14159265358979323846;
-                    g_reset_next = true;
-                }
-            }
-        }
-        grid_top += 84.0f;
-    }
-
-    const char* keys[4][4] = {
-        {"7", "8", "9", "/"},
-        {"4", "5", "6", "*"},
-        {"1", "2", "3", "-"},
-        {"C", "0", "=", "+"}
+    auto key = [&](const char* k, float x, float y, float kw, float kh, ImU32 color) {
+        ImGui::SetCursorPos(ImVec2(x, y));
+        ImGui::PushStyleColor(ImGuiCol_Button, color);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, kh * 0.4f);
+        if (ImGui::Button(k, ImVec2(kw, kh))) g_engine.press(k);
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
     };
-
-    float btn_w = (ctx->viewport_width - 56.0f) / 4.0f;
-    float btn_h = g_scientific ? 44.0f : 54.0f;
-    for (int r = 0; r < 4; ++r) {
+    const ImU32 grey = IM_COL32(58, 62, 72, 255), light = IM_COL32(96, 101, 114, 255), orange = IM_COL32(255, 159, 10, 255);
+    for (int r = 0; r < 5; ++r) {
         for (int c = 0; c < 4; ++c) {
-            ImGui::SetCursorPos(ImVec2(16.0f + c * (btn_w + 8.0f), grid_top + r * (btn_h + 8.0f)));
-            const char* k = keys[r][c];
-            if (ImGui::Button(k, ImVec2(btn_w, btn_h))) {
-                if (k[0] >= '0' && k[0] <= '9') {
-                    int digit = k[0] - '0';
-                    if (g_reset_next) {
-                        g_current = digit;
-                        g_reset_next = false;
-                    } else {
-                        g_current = g_current * 10.0 + digit;
-                    }
-                } else if (k[0] == 'C') {
-                    g_accumulator = 0.0;
-                    g_current = 0.0;
-                    g_pending_op = 0;
-                    g_reset_next = true;
-                } else if (k[0] == '=') {
-                    apply_op();
-                    g_pending_op = 0;
-                    g_reset_next = true;
-                } else {
-                    apply_op();
-                    g_pending_op = k[0];
-                    g_reset_next = true;
-                }
-            }
+            if (r == 4 && c == 1) continue; // covered by the wide 0
+            const char* k = kKeys[r][c];
+            bool active = k[1] == '\0' && k[0] == g_engine.pending() && g_engine.pending() != 0;
+            key(k, x0 + static_cast<float>(c) * (bw + gap), top + static_cast<float>(r) * (bh + gap), r == 4 && c == 0 ? bw * 2.0f + gap : bw, bh,
+                c == 3 ? (active ? IM_COL32(255, 205, 120, 255) : orange) : r == 0 ? light : grey);
         }
     }
+    if (g_scientific) {
+        top -= 2.0f * (44.0f + gap);
+        for (int r = 0; r < 2; ++r) {
+            for (int c = 0; c < 4; ++c) key(kSci[r][c], x0 + static_cast<float>(c) * (bw + gap), top + static_cast<float>(r) * (44.0f + gap), bw, 44.0f, IM_COL32(40, 44, 54, 255));
+        }
+    }
+
+    const std::string text = g_engine.display();
+    float size = 60.0f;
+    ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, 10000.0f, 0.0f, text.c_str());
+    if (ts.x > w - 40.0f) {
+        size *= (w - 40.0f) / ts.x;
+        ts = ImGui::GetFont()->CalcTextSizeA(size, 10000.0f, 0.0f, text.c_str());
+    }
+    ImVec2 win = ImGui::GetWindowPos();
+    ImGui::GetWindowDrawList()->AddText(nullptr, size, ImVec2(win.x + w - 20.0f - ts.x, win.y + top - ts.y - 14.0f), IM_COL32_WHITE, text.c_str());
 }
 
-void on_terminate(const foundationclean::BsAppHostContext* /*ctx*/) {}
-
 const foundationclean::BsAppDescriptor kDescriptor = {
-    1,
-    "com.brianssoftware.calculator",
-    "Calculator",
-    0xFFFF9F0A,
-    false,
-    on_launch,
-    on_render,
-    on_terminate
-};
+    1, "com.brianssoftware.calculator", "Calculator", 0xFFFF9F0A, false, on_launch, on_render, on_terminate};
 
 } // namespace
 
