@@ -123,7 +123,12 @@ class Phone:
             self.qmp("send-key", keys=[{"type": "qcode", "data": names.get(ch, ch)}])
             time.sleep(0.15)
 
-    def wait_exit(self, timeout):
+    def power_off(self, timeout=60):
+        self.type_osk("poweroff")
+        try:
+            self.type_osk("\n")
+        except (OSError, ValueError):
+            pass  # it can be gone before the finger lifts
         try:
             self.proc.wait(timeout)
         except subprocess.TimeoutExpired:
@@ -168,8 +173,7 @@ def main():
         phone.wait_serial(r"DHCP bound IP: 10\.0\.2\.15", 30)
         time.sleep(2)
         phone.screenshot(f"{out}/3-terminal.png")
-        phone.type_osk("poweroff\n")
-        phone.wait_exit(60)
+        phone.power_off()
         assert "App data on /dev/vda" in phone.serial(), "data disk was not mounted"
         assert "Kernel panic" not in phone.serial()
 
@@ -179,8 +183,7 @@ def main():
         time.sleep(1)
         phone.type_osk("ls\n")
         phone.screenshot(f"{out}/4-after-reboot.png")
-        phone.type_osk("poweroff\n")
-        phone.wait_exit(60)
+        phone.power_off()
 
         found = subprocess.run(["debugfs", "-R", "ls -p /sandbox_root/com.brianssoftware.terminal/Documents", data], capture_output=True, text=True)
         assert "keepsake" in found.stdout, "the typed command left nothing on the data disk: " + found.stdout + found.stderr
