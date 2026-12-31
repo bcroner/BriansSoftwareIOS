@@ -46,9 +46,16 @@ enum class SystemOverlay {
 
 class TouchCompositor {
 public:
+    static constexpr uint8_t kGridCols = 4;
+    static constexpr uint8_t kGridRows = 6;
+
     TouchCompositor(uint32_t width, uint32_t height, float scale_factor, HardwareHAL& hal);
 
-    void register_app(const AppIcon& app);
+    // False (and no change) when the bundle id is already installed.
+    bool register_app(const AppIcon& app);
+    // Places the icon in the first free home-screen cell at or after `page`.
+    bool register_app_auto(AppIcon app, uint32_t page);
+    const AppIcon* find_app(const std::string& bundle_id) const noexcept;
     void dispatch_touch(const TouchPoint& point);
     void tick(double dt_seconds);
 
@@ -56,6 +63,7 @@ public:
     void lock_device();
     void launch_app(const std::string& bundle_id);
     void go_home();
+    void set_airplane_mode(bool on);
     void toggle_control_center();
     void open_app_switcher();
     void close_app_card(const std::string& bundle_id);
@@ -80,12 +88,15 @@ public:
     HardwareHAL& hal() noexcept { return hal_; }
 
     float lock_drag_offset() const noexcept { return lock_drag_offset_; }
+    bool locked() const noexcept { return locked_; }
     float cc_pull_progress() const noexcept { return cc_pull_progress_; }
 
 private:
+    SystemOverlay base_overlay() const noexcept;
+
     uint32_t width_;
     uint32_t height_;
-    float scale_;
+    [[maybe_unused]] float scale_;
     HardwareHAL& hal_;
 
     SystemOverlay overlay_ = SystemOverlay::LockScreen;
@@ -96,6 +107,9 @@ private:
     std::vector<SystemNotification> notifications_;
     uint64_t next_notif_id_ = 1;
 
+    bool locked_ = true;
+    bool radios_before_airplane_[2] = {true, true};
+    std::string pending_launch_; // app chosen while locked, opened on unlock
     bool tracking_touch_ = false;
     double touch_began_sec_ = 0.0;
     double elapsed_sec_ = 0.0;

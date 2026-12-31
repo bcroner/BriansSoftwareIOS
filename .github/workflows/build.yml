@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-name: Build and Smoke Test
+name: Build and Test
 
 on:
   push:
@@ -7,32 +7,45 @@ on:
   pull_request:
     branches: [ main ]
 
-jobs:
-  build:
-    strategy:
-      matrix:
-        os: [ macos-latest, ubuntu-latest ]
-    runs-on: ${{ matrix.os }}
+permissions:
+  contents: read
 
+jobs:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macOS, flags: "" }
+          - { os: ubuntu-latest, name: Linux, flags: "" }
+          - { os: ubuntu-latest, name: Linux sanitizers, flags: "-DBSIOS_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo" }
+    name: Simulator (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-
       - name: Install SDL2 (macOS)
         if: runner.os == 'macOS'
         run: brew install sdl2
-
       - name: Install SDL2 (Linux)
         if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Build
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl2-dev
+          cmake -B build ${{ matrix.flags }}
+          cmake --build build -j 4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Screenshots
+        if: matrix.flags == ''
+        run: ./build/bsios_sim --screenshots screenshots
+      - uses: actions/upload-artifact@v4
+        if: matrix.flags == ''
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: screenshots
 
-      - name: Configure & Build
-        run: |
-          cmake -B build -DBSIOS_BUILD_SIMULATOR=ON
-          cmake --build build -j
-
-      - name: Headless Smoke Test
-        run: ./build/bsios_sim --headless
+  device:
+    name: ARM64 device image
+    uses: ./.github/workflows/device.yml

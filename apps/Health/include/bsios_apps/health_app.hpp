@@ -3,26 +3,40 @@
 
 #include "bsios/hal.hpp"
 #include "foundationclean/foundationclean.hpp"
-#include <array>
+#include "uikitclean/app.hpp"
 #include <filesystem>
+#include <string>
+#include <vector>
 
 namespace bsios_apps {
 
-class HealthApp {
+class HealthApp final : public uikitclean::App {
 public:
-    HealthApp(std::filesystem::path container_dir, bsios::HardwareHAL& hal);
+    HealthApp(std::filesystem::path container_dir, bsios::HardwareHAL& hal, foundationclean::PortBus& ipc_bus);
+
     void log_steps(int delta);
+    void log_heart_rate(int bpm);
+    // Today's rings, as entered. Limits match what the watch can show.
+    struct Activity { int kcal = 0, exercise_min = 0, stand_hours = 0; };
+    const Activity& activity() const noexcept { return activity_; }
+    void log_activity(Activity delta);
     int steps() const noexcept { return steps_; }
-    float bpm() const noexcept { return current_bpm_; }
-    void render(float width, float height);
+    void update(double dt_seconds) override;
+    void render(float width, float height) override;
 
 private:
+    void roll_day();
+    void save_activity();
+
     foundationclean::UserDefaultsClean prefs_;
     bsios::HardwareHAL& hal_;
-    int steps_ = 6420;
+    foundationclean::PortBus& ipc_bus_;
+    Activity activity_;
+    std::string day_;
+    int steps_ = 0;
     int daily_goal_ = 10000;
-    float current_bpm_ = 72.0f;
-    std::array<float, 48> bpm_history_{};
+    int bpm_entry_ = 70;
+    std::vector<float> bpm_log_;
 };
 
 } // namespace bsios_apps

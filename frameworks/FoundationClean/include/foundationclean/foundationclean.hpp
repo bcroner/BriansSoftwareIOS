@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -11,6 +12,23 @@
 #include <vector>
 
 namespace foundationclean {
+
+using JsonMap = std::map<std::string, std::string>;
+
+// Single JSON object with scalar (or array-of-scalar) values. `out` is left
+// untouched when the text is not valid.
+bool parse_flat_json(const std::string& text, JsonMap& out);
+
+// Writes to a temporary sibling, then renames, so a crash cannot truncate data.
+bool write_file_atomic(const std::filesystem::path& path, const std::string& data);
+std::optional<std::string> read_file(const std::filesystem::path& path, size_t max_bytes = 16 * 1024 * 1024);
+
+// Reverse-DNS identifiers only: no separators, no "..".
+bool is_valid_bundle_id(const std::string& id);
+
+// Turns user text into a single file name that stays inside its directory.
+// Returns "" when nothing usable is left.
+std::string safe_file_name(const std::string& name);
 
 struct IpcMessage {
     uint64_t message_id = 0;
@@ -48,6 +66,7 @@ class SandboxedBundleLoader {
 public:
     explicit SandboxedBundleLoader(std::filesystem::path sandbox_root);
 
+    const std::filesystem::path& root() const noexcept { return sandbox_root_; }
     std::filesystem::path container_for(const std::string& bundle_id) const;
     std::optional<AppBundleManifest> load_manifest(const std::filesystem::path& bundle_dir) const;
     std::vector<AppBundleManifest> discover_bundles(const std::filesystem::path& applications_dir) const;
@@ -74,7 +93,7 @@ public:
 private:
     std::filesystem::path storage_file_;
     mutable std::mutex mutex_;
-    std::unordered_map<std::string, std::string> entries_;
+    JsonMap entries_;
 };
 
 } // namespace foundationclean

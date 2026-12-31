@@ -2,6 +2,8 @@
 #include "foundationclean/plugin_loader.hpp"
 #include "imgui.h"
 
+#include <cstdio>
+
 namespace {
 
 int g_city_idx = 0;
@@ -10,31 +12,26 @@ void on_launch(const foundationclean::BsAppHostContext* /*ctx*/) {}
 
 void on_render(const foundationclean::BsAppHostContext* ctx) {
     ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx->imgui_context));
-    ImGui::SetCursorPos(ImVec2(16.0f, 54.0f));
-    ImGui::TextColored(ImVec4(0.35f, 0.80f, 1.0f, 1.0f), "WeatherClean (.bsapp Plugin)");
-    ImGui::Separator();
+    struct City { const char* name; int temp_f; const char* sky; };
+    static constexpr City kCities[] = {{"Anaheim", 74, "Clear and sunny"}, {"San Francisco", 61, "Coastal breeze"}, {"Tokyo", 52, "Crisp evening"}};
 
-    const char* cities[] = {"Anaheim, CA", "San Francisco, CA", "Tokyo, JP"};
-    const char* temps[] = {"74 F  Clear & Sunny", "61 F  Coastal Breeze", "52 F  Crisp Evening"};
-
-    ImGui::SetCursorPos(ImVec2(16.0f, 88.0f));
+    ImGui::SetCursorPos(ImVec2(14.0f, 90.0f));
     for (int i = 0; i < 3; ++i) {
-        if (ImGui::SmallButton(cities[i])) {
-            g_city_idx = i;
-        }
-        if (i < 2) ImGui::SameLine();
+        if (i > 0) ImGui::SameLine();
+        if (ImGui::Button(kCities[i].name)) g_city_idx = i;
     }
-
-    ImGui::SetWindowFontScale(1.8f);
-    ImGui::SetCursorPos(ImVec2(16.0f, 134.0f));
-    ImGui::Text("%s", cities[g_city_idx]);
-    ImGui::SetWindowFontScale(1.2f);
-    ImGui::SetCursorPos(ImVec2(16.0f, 174.0f));
-    ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.25f, 1.0f), "%s", temps[g_city_idx]);
-    ImGui::SetWindowFontScale(1.0f);
-
-    ImGui::SetCursorPos(ImVec2(16.0f, 224.0f));
-    ImGui::TextDisabled("Sandbox: %s", ctx->container_path);
+    const City& c = kCities[g_city_idx];
+    ImVec2 win = ImGui::GetWindowPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    char temp[16];
+    std::snprintf(temp, sizeof(temp), "%d\xC2\xB0", c.temp_f);
+    dl->AddText(nullptr, 26.0f, ImVec2(win.x + 20.0f, win.y + 150.0f), IM_COL32_WHITE, c.name);
+    dl->AddText(nullptr, 92.0f, ImVec2(win.x + 16.0f, win.y + 176.0f), IM_COL32_WHITE, temp);
+    dl->AddText(nullptr, 19.0f, ImVec2(win.x + 20.0f, win.y + 280.0f), IM_COL32(255, 214, 64, 255), c.sky);
+    ImGui::SetCursorPos(ImVec2(20.0f, 322.0f));
+    ImGui::PushTextWrapPos(ctx->viewport_width - 14.0f);
+    ImGui::TextDisabled("Sample data for the plugin demo, not a live forecast.");
+    ImGui::PopTextWrapPos();
 }
 
 void on_terminate(const foundationclean::BsAppHostContext* /*ctx*/) {}

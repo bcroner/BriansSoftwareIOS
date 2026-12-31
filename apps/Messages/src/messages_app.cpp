@@ -1,86 +1,98 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bsios_apps/messages_app.hpp"
 #include "imgui.h"
-#include <fstream>
-#include <iterator>
+#include "uikitclean/widgets.hpp"
+
+#include <algorithm>
 #include <sstream>
 
 namespace bsios_apps {
 
+namespace {
+// The log is one "DIR|sender|text" record per line.
+std::string one_line(std::string s, bool is_name) {
+    for (char& c : s) {
+        if (c == '\n' || c == '\r' || (is_name && c == '|')) c = ' ';
+    }
+    return s;
+}
+constexpr size_t kMaxHistory = 2000;
+} // namespace
+
 MessagesApp::MessagesApp(std::filesystem::path container_dir, foundationclean::PortBus& ipc_bus)
     : history_file_(std::move(container_dir) / "Documents" / "threads.log"), ipc_bus_(ipc_bus) {
-    std::error_code ec;
-    std::filesystem::create_directories(history_file_.parent_path(), ec);
     load_history();
-    if (thread_.empty()) {
-        thread_.push_back({"BriansPhone Mesh", "End-to-end clean-room messaging active.", false});
-        save_history();
-    }
 }
 
 void MessagesApp::load_history() {
-    std::ifstream ifs(history_file_);
-    if (!ifs.is_open()) return;
-    std::string line;
-    while (std::getline(ifs, line)) {
+    auto text = foundationclean::read_file(history_file_);
+    if (!text) return;
+    std::istringstream in(*text);
+    for (std::string line; std::getline(in, line);) {
         size_t p1 = line.find('|');
-        size_t p2 = line.find('|', p1 == std::string::npos ? 0 : p1 + 1);
-        if (p1 == std::string::npos || p2 == std::string::npos) continue;
-        bool out = (line.substr(0, p1) == "OUT");
-        std::string sender = line.substr(p1 + 1, p2 - p1 - 1);
-        std::string msg = line.substr(p2 + 1);
-        thread_.push_back({sender, msg, out});
+        size_t p2 = p1 == std::string::npos ? p1 : line.find('|', p1 + 1);
+        if (p2 == std::string::npos) continue;
+        thread_.push_back({line.substr(p1 + 1, p2 - p1 - 1), line.substr(p2 + 1), line.compare(0, p1, "OUT") == 0});
     }
 }
 
 void MessagesApp::save_history() const {
-    std::ofstream ofs(history_file_, std::ios::trunc);
-    if (!ofs.is_open()) return;
-    for (const auto& b : thread_) {
-        ofs << (b.outgoing ? "OUT" : "IN") << "|" << b.sender << "|" << b.text << "\n";
-    }
+    std::string out;
+    for (const auto& b : thread_) out += std::string(b.outgoing ? "OUT|" : "IN|") + b.sender + "|" + b.text + "\n";
+    foundationclean::write_file_atomic(history_file_, out);
 }
 
 void MessagesApp::send_message(const std::string& recipient, const std::string& text) {
-    if (text.empty()) return;
-    thread_.push_back({"Me", text, true});
-    thread_.push_back({recipient, "Delivered via BriansSoftwareiOS PortBus.", false});
+    std::string body = one_line(text, false);
+    if (body.find_first_not_of(' ') == std::string::npos) return;
+    std::string to = one_line(recipient, true);
+    if (to.empty()) to = "Unknown";
+    thread_.push_back({"Me", body, true});
+    thread_.push_back({to, "Echo (loopback): " + body, false});
+    if (thread_.size() > kMaxHistory) thread_.erase(thread_.begin(), thread_.end() - kMaxHistory);
     save_history();
-    ipc_bus_.send_text("com.brianssoftware.messages", "com.brianssoftware.kernel.ipc", "message.sent", text);
+    scroll_to_end_ = true;
+    ipc_bus_.send_text("com.brianssoftware.messages", "com.brianssoftware.kernel.ipc", "message.sent", to + ": " + body);
 }
 
 void MessagesApp::render(float width, float height) {
-    ImGui::SetCursorPos(ImVec2(14.0f, 52.0f));
-    ImGui::TextColored(ImVec4(0.19f, 0.82f, 0.35f, 1.0f), "Messages");
+    uikitclean::title_bar("Messages", 0xFF30D158);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("To:");
     ImGui::SameLine();
-    ImGui::PushItemWidth(width - 110.0f);
-    ImGui::InputText("##Recipient", recipient_buf_, std::size(recipient_buf_));
-    ImGui::PopItemWidth();
-    ImGui::Separator();
+    ImGui::SetNextItemWidth(width - 60.0f);
+    uikitclean::input_text("##Recipient", recipient_, "Name");
+    ImGui::SetCursorPosX(14.0f);
+    ImGui::TextDisabled("Loopback only. No network messaging service yet.");
 
-    ImGui::SetCursorPos(ImVec2(12.0f, 86.0f));
-    ImGui::BeginChild("##ChatScroll", ImVec2(width - 24.0f, height - 168.0f), true);
+    ImGui::SetCursorPos(ImVec2(14.0f, 146.0f));
+    ImGui::BeginChild("##ChatScroll", ImVec2(width - 28.0f, height - 146.0f - 78.0f));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float inner = ImGui::GetContentRegionAvail().x, max_w = inner * 0.74f;
     for (const auto& b : thread_) {
-        if (b.outgoing) {
-            ImGui::TextColored(ImVec4(0.35f, 0.78f, 1.0f, 1.0f), "You: %s", b.text.c_str());
-        } else {
-            ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.45f, 1.0f), "%s: %s", b.sender.c_str(), b.text.c_str());
-        }
+        ImVec2 sz = ImGui::CalcTextSize(b.text.c_str(), nullptr, false, max_w);
+        ImVec2 box(sz.x + 20.0f, sz.y + 12.0f);
+        ImVec2 at = ImGui::GetCursorScreenPos();
+        if (b.outgoing) at.x += inner - box.x;
+        dl->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), b.outgoing ? IM_COL32(10, 120, 245, 255) : IM_COL32(58, 60, 68, 255), 13.0f);
+        dl->AddText(nullptr, 0.0f, ImVec2(at.x + 10.0f, at.y + 6.0f), IM_COL32_WHITE, b.text.c_str(), nullptr, max_w);
+        ImGui::Dummy(ImVec2(inner, box.y + 2.0f));
     }
-    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) {
+    if (thread_.empty()) ImGui::TextDisabled("No messages.");
+    if (scroll_to_end_) {
         ImGui::SetScrollHereY(1.0f);
+        scroll_to_end_ = false;
     }
     ImGui::EndChild();
 
-    ImGui::SetCursorPos(ImVec2(12.0f, height - 72.0f));
-    ImGui::PushItemWidth(width - 96.0f);
-    bool submit = ImGui::InputText("##MsgInput", compose_buf_, std::size(compose_buf_), ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::PopItemWidth();
+    ImGui::SetCursorPos(ImVec2(14.0f, height - 68.0f));
+    ImGui::SetNextItemWidth(width - 104.0f);
+    bool submit = uikitclean::input_text("##MsgInput", compose_, "Message", true);
+    if (submit) ImGui::SetKeyboardFocusHere(-1); // ready for the next line
     ImGui::SameLine();
-    if (ImGui::Button("Send", ImVec2(66.0f, 0.0f)) || submit) {
-        std::string msg(compose_buf_);
-        compose_buf_[0] = '\0';
-        send_message(recipient_buf_, msg);
+    if (ImGui::Button("Send", ImVec2(68.0f, 0.0f)) || submit) {
+        send_message(recipient_, compose_);
+        compose_.clear();
     }
 }
 

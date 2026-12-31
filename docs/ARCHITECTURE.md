@@ -1,23 +1,46 @@
-# BriansSoftwareiOS v1.0.0 Architecture
+# Architecture
 
-**BriansSoftwareiOS** is a clean-room mobile operating system and touch desktop environment licensed under **GNU AGPL-3.0-or-later**.
+```
+ bsios_sim (SDL2 window)      bsios_init (PID 1)        tests, --headless
+        |                  framebuffer + evdev               |
+        +------------------------+---------------------------+
+                                 |
+                        bsios::SystemUI          compositor/
+            shell, overlays, on-screen keyboard, apps, plugins
+                                 |
+     +------------+--------------+-------------+--------------+
+ UIKitClean   MediaClean   FoundationClean   HardwareHAL   bsnet::HttpFetch
+```
 
-## 1. Kernel & Hardware Abstraction Layer (`kernel/`)
-- `bsios::HardwareHAL` defines a uniform interface for battery telemetry, display brightness, audio volume, wireless toggles, haptics, and monotonic uptime.
-- `kernel/src/hal_sim.cpp` backs the desktop SDL2 simulator.
-- `kernel/src/hal_arm64.cpp` and `kernel/src/arm64_init.cpp` provide `/sbin/init` (PID 1) for ARM64 mobile hardware and QEMU (`virt` + `ramfb`), reading `/sys/class/power_supply` and `/sys/class/leds/vibrator`.
+`SystemUI` is the whole phone and knows nothing about windows or devices. A host owns the ImGui context, forwards input to `SystemUI::pointer`, and calls `SystemUI::frame` between `NewFrame` and `Render`. It always works in 393 x 852 points; hosts scale.
 
-## 2. Touch Compositor & SpringBoard (`compositor/`)
-- `bsios::TouchCompositor` manages touch gestures (`Began`, `Moved`, `Ended`), Lock Screen swipe-to-unlock, Home Screen grid and dock, App Switcher card carousel, Notification Center, and Control Center.
-- Live 4.5-second notification banners are driven asynchronously by `foundationclean::PortBus`.
+## Kernel layer (`kernel/`)
 
-## 3. FoundationClean & UIKitClean (`frameworks/`)
-- **FoundationClean**:
-  - `PortBus`: Thread-safe named IPC message queues (`com.brianssoftware.kernel.ipc`, `com.brianssoftware.springboard`).
-  - `SandboxedBundleLoader`: Provisions isolated per-app `Documents/`, `Library/Preferences/`, and `tmp/` directories.
-  - `UserDefaultsClean`: Zero-dependency JSON key-value persistence.
-  - `DynamicBsAppLoader`: POSIX `dlopen`/`dlsym` plugin loader for `.bsapp` bundles.
-- **UIKitClean**: Clean-room `View`, `TableView`, and `NavigationController` stack primitives.
+- `HardwareHAL`: battery, brightness, haptics, power. `SimulatorHAL` is inert. `LinuxDeviceHAL` uses sysfs, and takes the sysfs path as a parameter so tests can fake it.
+- `Framebuffer`: `/dev/fb0` in 16, 24 or 32 bpp. It re-applies the video mode on opening, because kernels that defer the console otherwise leave the panel off.
+- `EvdevInput`: touchscreens (multitouch protocol B), tablets, mice, keyboards and the power key, with hot-plug.
+- `arm64_init.cpp`: mounts filesystems, loads the drivers listed in `/lib/modules/bsios/modules.load`, sets the clock, mounts the data disk, then runs the UI. Orphaned processes are reaped.
 
-## 4. Built-In Sandboxed Applications (`apps/`)
-- `Phone`, `SafariClean`, `Messages`, `Settings`, `Files`, `Terminal`, `Notes`, `Maps`, `Photos`, `Camera`, `OpenStore`, and `Health`.
+Kernel options: `bsios.data=/dev/vda` (ext4 disk for app data; without it data is lost at power-off) and `bsios.time=<unix time>` (when there is no RTC driver).
+
+## Compositor (`compositor/`)
+
+- `TouchCompositor`: the state machine for locking, gestures, pages, recents and notifications. Pure logic, no drawing.
+- `SoftRenderer`: draws ImGui output on the CPU, and skips frames where nothing changed.
+- `OnScreenKeyboard`: hit-tests itself, because pressing an ImGui widget would take focus from the field being typed into. Keys typed while a field is refocusing are held, not dropped.
+
+## Frameworks (`frameworks/`)
+
+- **FoundationClean**: JSON settings, atomic file writes, per-app containers, backups, the `PortBus` message queues, plugin loading, and `ChildProcess` for work that must not block a frame.
+- **MediaClean**: PNG and PPM, WAV, and the `AudioBackend` interface (SDL in the simulator, silent on the device).
+- **UIKitClean**: the `App` interface, tables, navigation, text fields and textures.
+
+## Networking (`src/`)
+
+`HttpFetch` runs each request in a child process. The simulator uses the host's `curl`, passing the address as one argument so that nothing in it can reach a shell. The device uses BriansSoftwareNet over a raw Ethernet socket: that stack busy-waits, so a child with a deadline keeps the UI responsive and PID 1 safe. `ios_net_bridge` rejects malformed names and paths before a child is spent on them.
+
+`WatchLink` sends the watch single UDP datagrams the same two ways: a non-blocking socket in the simulator, a child running BriansSoftwareNet on the device. `SystemUI` feeds it every new notification and the Health app's numbers.
+
+## Apps
+
+Each app is a `uikitclean::App` under `apps/`. `update` runs every frame, even in the background, which is what keeps timers, alarms and downloads going. Settings and OpenStore live in `system_ui.cpp` because they drive the system itself.

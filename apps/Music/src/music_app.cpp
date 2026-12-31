@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bsios_apps/music_app.hpp"
 #include "imgui.h"
-#include <SDL.h>
+#include "uikitclean/widgets.hpp"
+
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -12,133 +15,106 @@ constexpr double kTwoPi = 6.28318530717958647692;
 constexpr int kSampleRate = 44100;
 } // namespace
 
-void MusicApp::sdl_audio_callback(void* userdata, uint8_t* stream, int len) {
-    auto* self = static_cast<MusicApp*>(userdata);
-    auto* out = reinterpret_cast<float*>(stream);
-    int samples = len / static_cast<int>(sizeof(float));
-
-    if (!self->playing_.load() || self->playlist_.empty()) {
-        for (int i = 0; i < samples; ++i) out[i] = 0.0f;
-        return;
-    }
-
-    size_t idx = self->current_idx_.load() % self->playlist_.size();
-    double f0 = self->playlist_[idx].base_freq_hz;
-    float vol = self->hal_.telemetry().volume * 0.18f;
-
-    for (int i = 0; i < samples; ++i) {
-        double t = self->synth_phase_;
-        double s1 = std::sin(kTwoPi * f0 * t);
-        double s2 = 0.5 * std::sin(kTwoPi * (f0 * 1.25) * t);
-        double s3 = 0.35 * std::sin(kTwoPi * (f0 * 1.50) * t);
-        double env = 0.75 + 0.25 * std::sin(kTwoPi * 1.5 * t);
-        out[i] = static_cast<float>((s1 + s2 + s3) * env * vol);
-        self->synth_phase_ += 1.0 / kSampleRate;
-    }
-}
-
-MusicApp::MusicApp(bsios::HardwareHAL& hal, foundationclean::PortBus& ipc_bus, bool enable_audio_device)
-    : hal_(hal), ipc_bus_(ipc_bus) {
+MusicApp::MusicApp(bsios::HardwareHAL& hal, foundationclean::PortBus& ipc_bus, mediaclean::AudioBackend& audio)
+    : hal_(hal), ipc_bus_(ipc_bus), audio_(audio) {
     playlist_ = {
-        {"Clean-Room Overture (C Maj)", "BriansSound SDL2 Synth", 184.0, 261.63},
+        {"Clean-Room Overture (C Maj)", "BriansSound Synth", 184.0, 261.63},
         {"SpringBoard Pulse (F Maj)", "AGPL Acoustic Ensemble", 212.0, 349.23},
-        {"ARM64 Boot Sequence (G Maj)", "Kernel Audio DSP", 165.0, 392.00}
+        {"ARM64 Boot Sequence (G Maj)", "Kernel Audio DSP", 165.0, 392.00},
     };
-
-    if (enable_audio_device) {
-        if (SDL_WasInit(SDL_INIT_AUDIO) == 0) {
-            SDL_InitSubSystem(SDL_INIT_AUDIO);
-        }
-        SDL_AudioSpec desired{};
-        desired.freq = kSampleRate;
-        desired.format = AUDIO_F32SYS;
-        desired.channels = 1;
-        desired.samples = 1024;
-        desired.callback = &MusicApp::sdl_audio_callback;
-        desired.userdata = this;
-        audio_dev_id_ = SDL_OpenAudioDevice(nullptr, 0, &desired, nullptr, 0);
-        if (audio_dev_id_ != 0) {
-            SDL_PauseAudioDevice(audio_dev_id_, 0);
-        }
-    }
 }
 
 MusicApp::~MusicApp() {
-    if (audio_dev_id_ != 0) {
-        SDL_CloseAudioDevice(audio_dev_id_);
-        audio_dev_id_ = 0;
-    }
+    if (playing_) audio_.stop_stream();
+}
+
+void MusicApp::announce() {
+    ipc_bus_.send_text("com.brianssoftware.music", "com.brianssoftware.kernel.ipc", "music.now_playing", playlist_[current_].title);
 }
 
 void MusicApp::play_pause() {
-    bool next_state = !playing_.load();
-    playing_.store(next_state);
     hal_.trigger_haptic(1);
-    if (next_state && !playlist_.empty()) {
-        size_t idx = current_idx_.load() % playlist_.size();
-        ipc_bus_.send_text("com.brianssoftware.music", "com.brianssoftware.kernel.ipc",
-                           "music.now_playing", playlist_[idx].title);
+    if (playing_) {
+        playing_ = false;
+        audio_.stop_stream();
+        return;
     }
+    playing_ = true;
+    freq_ = static_cast<float>(playlist_[current_].base_freq_hz);
+    gain_ = hal_.telemetry().volume * 0.18f;
+    // Phases accumulate per partial, so changing track cannot click or drift.
+    audible_ = audio_.start_stream(kSampleRate, [this, ph = std::array<double, 4>{}](float* out, size_t frames) mutable {
+        static constexpr double kRatio[3] = {1.0, 1.25, 1.5};
+        static constexpr double kLevel[3] = {1.0, 0.5, 0.35};
+        const double f = freq_.load(std::memory_order_relaxed), gain = gain_.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < frames; ++i) {
+            double v = 0.0;
+            for (size_t k = 0; k < 3; ++k) {
+                v += kLevel[k] * std::sin(kTwoPi * ph[k]);
+                ph[k] = std::fmod(ph[k] + f * kRatio[k] / kSampleRate, 1.0);
+            }
+            ph[3] = std::fmod(ph[3] + 1.5 / kSampleRate, 1.0);
+            out[i] = static_cast<float>(v * (0.75 + 0.25 * std::sin(kTwoPi * ph[3])) * gain);
+        }
+    });
+    announce();
 }
 
-void MusicApp::next_track() {
-    if (playlist_.empty()) return;
-    current_idx_.store((current_idx_.load() + 1) % playlist_.size());
+void MusicApp::select(size_t index) {
+    current_ = index;
     position_sec_ = 0.0;
+    freq_ = static_cast<float>(playlist_[current_].base_freq_hz);
     hal_.trigger_haptic(1);
+    if (playing_) announce();
 }
 
-void MusicApp::prev_track() {
-    if (playlist_.empty()) return;
-    current_idx_.store((current_idx_.load() + playlist_.size() - 1) % playlist_.size());
-    position_sec_ = 0.0;
-    hal_.trigger_haptic(1);
+void MusicApp::update(double dt) {
+    if (!playing_) return;
+    gain_ = hal_.telemetry().volume * 0.18f;
+    position_sec_ += dt;
+    if (position_sec_ >= playlist_[current_].duration_sec) next_track();
 }
 
 void MusicApp::render(float width, float height) {
-    size_t idx = current_idx_.load() % playlist_.size();
-    if (playing_.load()) {
-        position_sec_ += 1.0 / 60.0;
-        if (position_sec_ >= playlist_[idx].duration_sec) {
-            next_track();
-            idx = current_idx_.load() % playlist_.size();
-        }
+    uikitclean::title_bar("Music", 0xFFFF375F);
+    const auto& track = playlist_[current_];
+
+    ImVec2 win = ImGui::GetWindowPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float art = std::min(width - 120.0f, height * 0.3f), ax = win.x + (width - art) * 0.5f, ay = win.y + uikitclean::kContentY + 8.0f;
+    dl->AddRectFilledMultiColor(ImVec2(ax, ay), ImVec2(ax + art, ay + art), IM_COL32(255, 55, 95, 255), IM_COL32(191, 90, 242, 255), IM_COL32(94, 92, 230, 255), IM_COL32(255, 159, 10, 255));
+    for (int i = 0; i < 24; ++i) {
+        float level = playing_ ? 0.35f + 0.3f * static_cast<float>(std::sin(position_sec_ * (3.0 + i % 5) + i)) : 0.08f;
+        float bw = art / 24.0f, bh = art * 0.6f * level;
+        dl->AddRectFilled(ImVec2(ax + bw * static_cast<float>(i) + 2.0f, ay + art * 0.75f - bh), ImVec2(ax + bw * static_cast<float>(i + 1) - 2.0f, ay + art * 0.75f), IM_COL32(255, 255, 255, 190), 2.0f);
     }
 
-    ImGui::SetCursorPos(ImVec2(14.0f, 52.0f));
-    ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.45f, 1.0f), "Music — Live SDL2 44.1kHz Synth");
-    ImGui::Separator();
-
-    const auto& track = playlist_[idx];
-    ImGui::SetCursorPos(ImVec2(16.0f, 92.0f));
-    ImGui::Text("%s", track.title.c_str());
-    ImGui::SetCursorPos(ImVec2(16.0f, 114.0f));
-    ImGui::TextDisabled("%s (%.0f Hz)", track.artist.c_str(), track.base_freq_hz);
-
-    float progress = static_cast<float>(position_sec_ / track.duration_sec);
-    ImGui::SetCursorPos(ImVec2(16.0f, 144.0f));
-    ImGui::ProgressBar(progress, ImVec2(width - 32.0f, 14.0f));
-
-    ImGui::SetCursorPos(ImVec2(16.0f, 172.0f));
-    if (ImGui::Button("Prev", ImVec2(80.0f, 34.0f))) prev_track();
+    float y = uikitclean::kContentY + art + 24.0f;
+    ImGui::SetCursorPos(ImVec2(14.0f, y));
+    ImGui::TextUnformatted(track.title.c_str());
+    ImGui::SetCursorPosX(14.0f);
+    ImGui::TextDisabled("%s", track.artist.c_str());
+    ImGui::SetCursorPosX(14.0f);
+    char overlay[32];
+    int p = static_cast<int>(position_sec_), d = static_cast<int>(track.duration_sec);
+    std::snprintf(overlay, sizeof(overlay), "%d:%02d / %d:%02d", p / 60, p % 60, d / 60, d % 60);
+    ImGui::ProgressBar(static_cast<float>(position_sec_ / track.duration_sec), ImVec2(width - 28.0f, 18.0f), overlay);
+    ImGui::SetCursorPosX((width - 286.0f) * 0.5f);
+    if (ImGui::Button("Prev", ImVec2(80.0f, 36.0f))) prev_track();
     ImGui::SameLine();
-    if (ImGui::Button(playing_.load() ? "Pause" : "Play", ImVec2(110.0f, 34.0f))) play_pause();
+    if (ImGui::Button(playing_ ? "Pause" : "Play", ImVec2(110.0f, 36.0f))) play_pause();
     ImGui::SameLine();
-    if (ImGui::Button("Next", ImVec2(80.0f, 34.0f))) next_track();
-
-    ImGui::SetCursorPos(ImVec2(16.0f, 214.0f));
-    ImGui::SliderFloat("Master Volume", &hal_.telemetry().volume, 0.0f, 1.0f);
-
-    ImGui::SetCursorPos(ImVec2(16.0f, 248.0f));
+    if (ImGui::Button("Next", ImVec2(80.0f, 36.0f))) next_track();
+    ImGui::SetCursorPosX(14.0f);
+    ImGui::SetNextItemWidth(width - 90.0f);
+    ImGui::SliderFloat("Volume", &hal_.telemetry().volume, 0.0f, 1.0f, "%.2f");
+    ImGui::SetCursorPosX(14.0f);
+    ImGui::TextDisabled("%s", audible_ ? "Tones are synthesized live." : "No audio output on this device: playing silently.");
     ImGui::Separator();
     for (size_t i = 0; i < playlist_.size(); ++i) {
-        bool sel = (i == idx);
-        if (ImGui::Selectable(playlist_[i].title.c_str(), sel)) {
-            current_idx_.store(i);
-            position_sec_ = 0.0;
-        }
+        ImGui::SetCursorPosX(14.0f);
+        if (ImGui::Selectable(playlist_[i].title.c_str(), i == current_, 0, ImVec2(width - 28.0f, 28.0f))) select(i);
     }
-    (void)height;
 }
 
 } // namespace bsios_apps

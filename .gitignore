@@ -12,4 +12,7 @@ cmake-build-*/
 compile_commands.json
 sandbox_root/
 dist/
-build_arm64/
+build_*/
+backups/
+imgui.ini
+__pycache__/
