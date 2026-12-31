@@ -17,6 +17,7 @@
 #include "bsios_apps/safariclean_app.hpp"
 #include "bsios_apps/terminal_app.hpp"
 #include "bsios_apps/voice_memos_app.hpp"
+#include "bsios_apps/watch_app.hpp"
 #include "foundationclean/backup.hpp"
 #include "http_fetch.hpp"
 #include "imgui.h"
@@ -116,6 +117,7 @@ public:
             for (const auto& z : kZones) {
                 if (ImGui::Selectable(z.name, ui_.time_zone_ == z.tz)) {
                     ui_.time_zone_ = z.tz;
+                    ui_.apply_time_zone();
                     changed = true;
                 }
             }
@@ -220,10 +222,11 @@ SystemUI::SystemUI(Config config, HardwareHAL& hal, mediaclean::AudioBackend& au
         {"appstore", "OpenStore", 0xFF007AFF, 0, 1, 2, false}, {"health", "Health", 0xFFFF375F, 0, 1, 3, false},
         {"music", "Music", 0xFFFF2D55, 1, 0, 0, false}, {"calendar", "Calendar", 0xFFFF3B30, 1, 0, 1, false},
         {"clock", "Clock", 0xFFFF9500, 1, 0, 2, false}, {"activity", "Activity", 0xFF30D158, 1, 0, 3, false},
-        {"voicememos", "Voice Memos", 0xFFFF3B30, 1, 1, 0, false},
+        {"voicememos", "Voice Memos", 0xFFFF3B30, 1, 1, 0, false}, {"watch", "Watch", 0xFF3A3A3C, 1, 1, 1, false},
     };
     for (const auto& e : kApps) compositor_.register_app({kId + e.id, e.name, e.color, e.page, e.row, e.col, e.dock});
 
+    if (const char* tz = std::getenv("TZ")) host_time_zone_ = tz;
     load_settings();
     create_apps();
     for (const auto* d : config_.builtin_plugins) plugins_.register_builtin(d);
@@ -283,6 +286,8 @@ void SystemUI::create_apps() {
     auto add = [&](const char* id, std::unique_ptr<uikitclean::App> a) { apps_[kId + id] = std::move(a); };
     for (const auto& a : compositor_.apps()) sandbox_.container_for(a.bundle_id);
     using namespace bsios_apps;
+    watch_.load(box("watch") / "Library" / "Preferences" / "watch.json", config_.watch_address);
+    add("watch", std::make_unique<WatchApp>(watch_));
     add("phone", std::make_unique<PhoneApp>(box("phone"), hal_));
     add("safari", std::make_unique<SafariCleanApp>(box("safari")));
     add("messages", std::make_unique<MessagesApp>(box("messages"), bus_));
@@ -294,7 +299,7 @@ void SystemUI::create_apps() {
     add("photos", std::make_unique<PhotosApp>(box("photos")));
     add("camera", std::make_unique<CameraApp>(box("photos"), bus_));
     add("appstore", std::make_unique<OpenStoreApp>(*this));
-    add("health", std::make_unique<HealthApp>(box("health"), hal_));
+    add("health", std::make_unique<HealthApp>(box("health"), hal_, bus_));
     add("music", std::make_unique<MusicApp>(hal_, bus_, audio_));
     add("calendar", std::make_unique<CalendarApp>(box("calendar")));
     add("clock", std::make_unique<ClockApp>(box("clock"), hal_, bus_));
@@ -314,11 +319,15 @@ void SystemUI::load_settings() {
     t.volume = std::clamp(static_cast<float>(defaults_->get_double("volume", 0.65)), 0.0f, 1.0f);
     keyboard_enabled_ = defaults_->get_bool("on_screen_keyboard", config_.on_screen_keyboard);
     time_zone_ = defaults_->get_string("time_zone");
+    apply_time_zone();
+}
+
+void SystemUI::apply_time_zone() {
     const std::string& tz = time_zone_.empty() ? config_.default_time_zone : time_zone_;
-    if (!tz.empty()) {
-        setenv("TZ", tz.c_str(), 1);
-        tzset();
-    }
+    if (!tz.empty()) setenv("TZ", tz.c_str(), 1);
+    else if (host_time_zone_) setenv("TZ", host_time_zone_->c_str(), 1);
+    else unsetenv("TZ");
+    tzset();
 }
 
 void SystemUI::save_settings() {
@@ -377,7 +386,8 @@ void SystemUI::pump_ipc() {
         std::string text(msg->payload.begin(), msg->payload.end());
         const std::string& from = msg->sender_port;
         bool visible = compositor_.active_overlay() == SystemOverlay::None && compositor_.foreground_bundle_id() == from;
-        if (msg->topic == "clock.alarm") compositor_.post_notification(from, "Alarm", text);
+        if (msg->topic == "health.heart_rate") watch_.heart_rate(std::atoi(text.c_str()));
+        else if (msg->topic == "clock.alarm") compositor_.post_notification(from, "Alarm", text);
         else if (msg->topic == "clock.timer_done") compositor_.post_notification(from, "Timer", text);
         else if (visible) continue; // the app on screen already shows these
         else if (msg->topic == "message.sent") compositor_.post_notification(from, "Messages", text);
@@ -385,6 +395,23 @@ void SystemUI::pump_ipc() {
         else if (msg->topic == "music.now_playing") compositor_.post_notification(from, "Now Playing", text);
         else if (msg->topic == "memo.saved") compositor_.post_notification(from, "Voice Memos", "Saved " + text);
     }
+}
+
+void SystemUI::update_watch(double dt) {
+    watch_.set_online(!hal_.telemetry().airplane_mode);
+    if (auto* h = dynamic_cast<bsios_apps::HealthApp*>(app(kId + "health"))) {
+        const auto& a = h->activity();
+        watch_.set_activity(a.kcal, a.exercise_min, a.stand_hours);
+    }
+    const auto& all = compositor_.notifications(); // newest first
+    uint64_t newest = last_watch_notification_;
+    for (auto n = all.rbegin(); n != all.rend(); ++n) {
+        if (n->id <= last_watch_notification_) continue;
+        watch_.notify(n->title, n->body);
+        newest = n->id;
+    }
+    last_watch_notification_ = newest;
+    watch_.update(dt);
 }
 
 bool SystemUI::pointer(TouchPoint::Phase phase, float x, float y) {
@@ -448,6 +475,7 @@ void SystemUI::frame(double dt) {
     bsnet::set_online(!hal_.telemetry().airplane_mode);
     for (auto& [id, a] : apps_) a->update(dt);
     pump_ipc();
+    update_watch(dt);
     compositor_.tick(dt);
     if (settings_dirty_ && !ImGui::GetIO().MouseDown[0]) save_settings(); // once, when a slider is let go
     if (hal_.telemetry().brightness != applied_brightness_) {

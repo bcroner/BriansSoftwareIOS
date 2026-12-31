@@ -182,15 +182,25 @@ TEST(voice_memos_never_overwrite) {
 TEST(health_persists_and_clamps) {
     TempDir t;
     bsios::SimulatorHAL hal;
+    foundationclean::PortBus bus;
+    bus.register_port("com.brianssoftware.kernel.ipc");
     {
-        HealthApp h(t.path, hal);
+        HealthApp h(t.path, hal, bus);
         h.log_steps(500);
         h.log_steps(-9999);
         CHECK_EQ(h.steps(), 0);
         h.log_steps(700);
+        h.log_activity({300, 20, 5});
+        h.log_activity({-9999, 5, 99});
+        h.log_heart_rate(999);
     }
-    HealthApp h(t.path, hal);
+    HealthApp h(t.path, hal, bus);
     CHECK_EQ(h.steps(), 700);
+    CHECK_EQ(h.activity().kcal, 0);
+    CHECK_EQ(h.activity().exercise_min, 25);
+    CHECK_EQ(h.activity().stand_hours, 24);
+    auto msg = bus.receive("com.brianssoftware.kernel.ipc");
+    CHECK(msg && msg->topic == "health.heart_rate" && std::string(msg->payload.begin(), msg->payload.end()) == "220");
 }
 
 TEST(phone_accepts_only_numbers) {

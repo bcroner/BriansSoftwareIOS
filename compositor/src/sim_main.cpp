@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
         cfg.backups_dir = data_dir / "backups";
         cfg.applications_dir = applications;
         cfg.on_screen_keyboard = keyboard;
+        cfg.watch_address = "127.0.0.1"; // BriansSoftwareWatchOS/scripts/run_qemu.sh
         bsios::SystemUI ui(cfg, hal, audio);
 
         using Phase = bsios::TouchPoint::Phase;

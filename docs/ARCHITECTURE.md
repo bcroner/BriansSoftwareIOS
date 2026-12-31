@@ -37,7 +37,9 @@ Kernel options: `bsios.data=/dev/vda` (ext4 disk for app data; without it data i
 
 ## Networking (`src/`)
 
-`HttpFetch` runs each request in a child process. The simulator uses the host's `curl`, passing the address as one argument so that nothing in it can reach a shell. The device uses BriansSoftwareNet over a raw Ethernet socket: that stack busy-waits, so a child with a deadline keeps the UI responsive and PID 1 safe. `ios_net_bridge` rejects names and paths too long for the stack's fixed buffers.
+`HttpFetch` runs each request in a child process. The simulator uses the host's `curl`, passing the address as one argument so that nothing in it can reach a shell. The device uses BriansSoftwareNet over a raw Ethernet socket: that stack busy-waits, so a child with a deadline keeps the UI responsive and PID 1 safe. `ios_net_bridge` rejects malformed names and paths before a child is spent on them.
+
+`WatchLink` sends the watch single UDP datagrams the same two ways: a non-blocking socket in the simulator, a child running BriansSoftwareNet on the device. `SystemUI` feeds it every new notification and the Health app's numbers.
 
 ## Apps
 

@@ -6,6 +6,7 @@
 //
 // Kernel command line: bsios.data=/dev/vda keeps app data on that ext4 disk.
 // Without it, data lives in RAM and is lost at power-off.
+// bsios.watch=<IPv4 address> is where the Watch app looks first.
 // bsios.time=<unix time> sets the clock where there is no RTC driver.
 #include "bsios/hal.hpp"
 #include "bsios/linux_device.hpp"
@@ -166,6 +167,7 @@ int run_device() {
     cfg.backups_dir = "/var/mobile/backups";
     cfg.builtin_plugins = builtin_plugins();
     cfg.on_screen_keyboard = true;
+    cfg.watch_address = boot_option("bsios.watch");
     cfg.default_time_zone = "PST8PDT,M3.2.0,M11.1.0"; // an initramfs has no zone data
     bsios::SystemUI ui(cfg, hal, no_audio);
 

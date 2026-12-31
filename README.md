@@ -47,15 +47,26 @@ On the device, SafariClean and the `net` and `nslookup` commands use [BriansSoft
 
 <img src="docs/images/device-web.png" width="280" alt="SafariClean on the ARM64 image showing a test page fetched by BriansSoftwareNet">
 
+## Connect a watch
+
+The Watch app sends notifications, the time and time zone, and heart rate and activity from Health to [BriansSoftwareWatchOS](https://github.com/bcroner/BriansSoftwareWatchOS).
+
+1. Start the watch with its `scripts/run_qemu.sh`, on the same computer.
+2. Start the simulator or the device image, open Watch on the second home page, and turn on "Connect to my watch". The address is already filled in.
+3. Tap "Send a Test".
+
+For a watch elsewhere, enter its IPv4 address (`address:port` if it is not on port 5555). Messages are single UDP datagrams, unencrypted and unconfirmed: the phone can tell that nothing is listening, but not that a message was read.
+
 ## What works, and what does not yet
 
 | | Simulator | ARM64 device |
 |---|---|---|
-| Shell, all 17 apps, backups, plugins | Yes | Yes; built-in plugins only (the image is static) |
+| Shell, all 18 apps, backups, plugins | Yes | Yes; built-in plugins only (the image is static) |
 | Web pages | HTTP and HTTPS, as readable text | HTTP on port 80 only: BriansSoftwareNet has no TLS |
 | Map tiles | Yes (OpenStreetMap) | No, they need HTTPS; tiles already saved are shown |
 | Sound and microphone | Yes | No audio driver |
 | Camera | Test scene | Test scene |
+| Watch link | Yes | Yes |
 | Calls, messages to other phones | No | No modem driver; Messages is a local loopback |
 | Wi-Fi and Bluetooth switches | Interface only | Interface only; networking is wired Ethernet |
 | Weather | Sample data | Sample data |

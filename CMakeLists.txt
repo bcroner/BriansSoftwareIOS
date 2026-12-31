@@ -47,6 +47,7 @@ add_library(bsios_net STATIC
     deps/BriansSoftwareNet/src/bs_net.c
     src/ios_net_bridge.cpp
     src/http_fetch.cpp
+    src/watch_link.cpp
 )
 target_include_directories(bsios_net PUBLIC src PRIVATE deps/BriansSoftwareNet/include)
 target_link_libraries(bsios_net PUBLIC bsios_foundation)
@@ -86,7 +87,7 @@ add_library(bsios_shell STATIC compositor/src/shell.cpp)
 target_include_directories(bsios_shell PUBLIC compositor/include)
 target_link_libraries(bsios_shell PUBLIC bsios_hal)
 
-set(BSIOS_APPS ActivityMonitor Calendar Camera Clock Files Health Maps Messages Music Notes Phone Photos SafariClean Terminal VoiceMemos)
+set(BSIOS_APPS ActivityMonitor Calendar Camera Clock Files Health Maps Messages Music Notes Phone Photos SafariClean Terminal VoiceMemos Watch)
 add_library(bsios_apps STATIC)
 foreach(app ${BSIOS_APPS})
     file(GLOB app_sources CONFIGURE_DEPENDS apps/${app}/src/*.cpp)
@@ -182,6 +183,7 @@ if(BSIOS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         tests/test_foundation.cpp
         tests/test_media.cpp
         tests/test_net.cpp
+        tests/test_watch_link.cpp
         tests/test_shell.cpp
         tests/test_apps.cpp
         tests/test_system_ui.cpp

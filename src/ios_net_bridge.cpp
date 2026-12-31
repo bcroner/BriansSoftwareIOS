@@ -2,6 +2,7 @@
 #include "ios_net_bridge.h"
 #include "bs_net.h"
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -40,7 +41,7 @@ int raw_send(const void *frame, uint32_t len) {
     return n < 0 ? -1 : static_cast<int>(n);
 }
 
-// Waits up to a millisecond so the stack's spin loops do not burn a core.
+// Waits up to a millisecond so the stack's wait loops do not burn a core.
 int raw_recv(void *out, uint32_t max_len) {
     pollfd pfd{g_sock, POLLIN, 0};
     if (poll(&pfd, 1, 1) <= 0) return 0;
@@ -49,6 +50,11 @@ int raw_recv(void *out, uint32_t max_len) {
     ssize_t n = recvfrom(g_sock, out, max_len, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &from_len);
     if (n <= 0 || from.sll_pkttype == PACKET_OUTGOING) return 0;
     return static_cast<int>(n);
+}
+
+uint32_t steady_ms() {
+    using namespace std::chrono;
+    return static_cast<uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 
 void raw_mac(uint8_t mac[6]) { std::memcpy(mac, g_mac, 6); }
@@ -91,8 +97,7 @@ bool open_first_ethernet() {
 
 #endif
 
-// BriansSoftwareNet copies names and paths into fixed 512-byte buffers without
-// checking, so anything that could overflow them is refused here.
+// Refuses malformed names here, before a child process is spent on them.
 bool hostname_ok(const char *h) {
     size_t total = std::strlen(h), label = 0;
     if (total == 0 || total > 200) return false;
@@ -107,7 +112,7 @@ bool hostname_ok(const char *h) {
             alpha |= !std::isdigit(static_cast<unsigned char>(*p));
         }
     }
-    return alpha; // the stack resolves names; it cannot take an IP literal
+    return alpha; // names only, no IP literals
 }
 
 } // namespace
@@ -116,10 +121,10 @@ int ios_net_bridge_init(void) {
     g_ready = false;
 #if defined(BSIOS_ARM64_BAREMETAL)
     if (virtio_net_init() != 0) return -1;
-    bs_net_nic_ops_t ops = {virtio_net_send, virtio_net_recv, virtio_net_get_mac, uart_puts};
+    bs_net_nic_ops_t ops = {virtio_net_send, virtio_net_recv, virtio_net_get_mac, uart_puts, nullptr};
 #elif defined(__linux__)
     if (!open_first_ethernet()) return -1;
-    bs_net_nic_ops_t ops = {raw_send, raw_recv, raw_mac, log_stderr};
+    bs_net_nic_ops_t ops = {raw_send, raw_recv, raw_mac, log_stderr, steady_ms};
 #else
     (void)log_stderr;
     return -1;
@@ -148,6 +153,10 @@ int ios_net_http_get(const char *host, const char *path, char *out_body, int max
         if (static_cast<unsigned char>(*p) <= 0x20 || static_cast<unsigned char>(*p) >= 0x7F) return -1;
     }
     return bs_net_http_get(host, path, out_body, max_body);
+}
+
+int ios_net_udp_send(uint32_t ip, uint16_t port, const void *data, int len) {
+    return g_ready ? bs_net_udp_send(ip, 5555, port, data, len) : -1;
 }
 
 void ios_net_describe(char *out, int max) {

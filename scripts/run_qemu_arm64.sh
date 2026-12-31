@@ -23,6 +23,8 @@ if [ ! -f "${KERNEL}" ]; then "${ROOT_DIR}/scripts/fetch_kernel.sh"; rm -f "${IN
 [ -f "${INITRD}" ] || "${ROOT_DIR}/scripts/build_image.sh"
 
 cmdline="console=ttyAMA0 rdinit=/sbin/init loglevel=${BSIOS_LOGLEVEL:-4} panic=10 bsios.time=$(date +%s)"
+# 10.0.2.2 is this computer as the phone sees it, where the watch's QEMU listens.
+cmdline="${cmdline} bsios.watch=${BSIOS_WATCH:-10.0.2.2}"
 args=()
 if [ "${disk}" = 1 ]; then
     mkfs="$(command -v mkfs.ext4 || ls /opt/homebrew/opt/e2fsprogs/sbin/mkfs.ext4 /usr/local/opt/e2fsprogs/sbin/mkfs.ext4 /sbin/mkfs.ext4 2>/dev/null | head -1 || true)"

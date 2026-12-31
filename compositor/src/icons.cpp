@@ -91,6 +91,12 @@ void draw_app_icon(ImDrawList* dl, const AppIcon& app, ImVec2 at, float size) {
             float x = 0.21f + 0.155f * static_cast<float>(i);
             rect(x, 0.77f - h[i], x + 0.11f, 0.77f, 0.03f, white);
         }
+    } else if (id == "watch") {
+        rect(0.37f, 0.13f, 0.63f, 0.87f, 0.05f, soft);
+        rect(0.27f, 0.26f, 0.73f, 0.74f, 0.11f, white);
+        rect(0.74f, 0.42f, 0.79f, 0.54f, 0.02f, white);
+        line(0.5f, 0.5f, 0.5f, 0.35f, 0.045f, base);
+        line(0.5f, 0.5f, 0.61f, 0.56f, 0.045f, base);
     } else if (id == "voicememos") {
         const float h[7] = {0.08f, 0.18f, 0.30f, 0.14f, 0.24f, 0.12f, 0.06f};
         for (int i = 0; i < 7; ++i) {

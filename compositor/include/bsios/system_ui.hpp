@@ -8,10 +8,12 @@
 #include "foundationclean/plugin_loader.hpp"
 #include "mediaclean/audio.hpp"
 #include "uikitclean/app.hpp"
+#include "watch_link.hpp"
 
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,7 @@ public:
         std::filesystem::path applications_dir; // empty: no dynamic plugins
         std::vector<const foundationclean::BsAppDescriptor*> builtin_plugins;
         bool on_screen_keyboard = false; // default until the user changes it
+        std::string watch_address;       // default for the Watch app
         std::string default_time_zone;   // POSIX TZ, empty: host's own
     };
 
@@ -56,6 +59,7 @@ public:
     foundationclean::DynamicBsAppLoader& plugins() noexcept { return plugins_; }
     foundationclean::PortBus& bus() noexcept { return bus_; }
     uikitclean::App* app(const std::string& bundle_id) const;
+    bsnet::WatchLink& watch() noexcept { return watch_; }
     OnScreenKeyboard& keyboard() noexcept { return keyboard_; }
 
     // Rebuilds every app from what is on disk (after a restore).
@@ -72,6 +76,8 @@ private:
     void run_plugin_lifecycle(bool shutting_down);
     foundationclean::BsAppHostContext plugin_context(const foundationclean::LoadedBsApp& p, std::string& container, float h) const;
     void pump_ipc();
+    void apply_time_zone();
+    void update_watch(double dt);
     void touch_scroll();
 
     void draw_status_bar();
@@ -95,12 +101,15 @@ private:
     TouchCompositor compositor_;
     std::map<std::string, std::unique_ptr<uikitclean::App>> apps_;
     OnScreenKeyboard keyboard_;
+    bsnet::WatchLink watch_;
+    uint64_t last_watch_notification_ = 0;
 
     std::string shown_app_;
     std::string spotlight_query_;
     bool spotlight_focused_ = false;
     std::string pending_restore_;
     std::string time_zone_;
+    std::optional<std::string> host_time_zone_; // TZ as the host had it
     bool keyboard_enabled_ = false;
     bool backlight_ = false;
     float applied_brightness_ = -1.0f;
